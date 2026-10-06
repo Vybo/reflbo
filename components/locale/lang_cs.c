@@ -286,6 +286,7 @@ const lang_t lang_cs = {
         [LS_M_PC_SESSION] = "Spojení",
         [LS_PC_NONE] = "Zatím žádné",
         [LS_PC_OFF] = "Vypnuto",
+        [LS_MESSAGE] = "Zpráva",
     },
     .weekdays = { "Neděle", "Pondělí", "Úterý", "Středa", "Čtvrtek", "Pátek", "Sobota" },
     .weekdays_short = { "Ne", "Po", "Út", "St", "Čt", "Pá", "So" },

@@ -246,6 +246,7 @@ const lang_t lang_en = {
         [LS_M_PC_SESSION] = "Session",
         [LS_PC_NONE] = "None yet",
         [LS_PC_OFF] = "Off",
+        [LS_MESSAGE] = "Message",
     },
     .weekdays = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" },
     .weekdays_short = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" },

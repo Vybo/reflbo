@@ -235,6 +235,7 @@ typedef enum {
     LS_M_PC_SESSION,
     LS_PC_NONE,      /* its session's state: none yet, waiting for a sync */
     LS_PC_OFF,       /* PC stats off */
+    LS_MESSAGE,      /* ha.message: Home Assistant's message (M7, spec §12.7) */
     LS_COUNT,
 } lang_str_t;
 

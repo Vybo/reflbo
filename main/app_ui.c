@@ -245,7 +245,8 @@ void app_ui_context(ui_context_t *ctx)
     ctx->pc = app_pc_ui();
     ctx->history = app_pc_history();
     ctx->now_ms = (uint32_t)app_uptime_ms();
-    ctx->mqtt_keys = &s_presets.mqtt; /* M8: the store comes with its task */
+    ctx->mqtt = app_mqtt_store(); /* M8: the MQTT fields' values and the message */
+    ctx->mqtt_keys = &s_presets.mqtt;
 }
 
 void app_ui_render(void)
@@ -275,6 +276,9 @@ void app_ui_render(void)
         ui_titles_t titles; /* the preset's own (spec §5.4, D42) */
         ui_presets_titles(&s_presets, s_presets.active, &titles);
         ui_draw_dashboard(fb, &ctx, &s_presets.presets[s_presets.active], &titles);
+        if (!app_config_active()) { /* spec §12.7: not in config mode, even on its dashboard (D20) */
+            ui_draw_message_banner(fb, &ctx);
+        }
     }
     if (app_ui_toast_active()) {
         ui_draw_toast(fb, s_toast);

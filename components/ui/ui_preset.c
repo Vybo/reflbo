@@ -101,6 +101,16 @@ int ui_presets_find(const ui_presets_t *p, const char *id)
     return -1;
 }
 
+int ui_presets_lookup(const ui_presets_t *p, const char *text)
+{
+    for (int i = 0; text != NULL && text[0] != '\0' && i < p->count; i++) {
+        if (strcmp(p->presets[i].name, text) == 0) {
+            return i;
+        }
+    }
+    return ui_presets_find(p, text);
+}
+
 int ui_presets_next(const ui_presets_t *p, bool always)
 {
     return ui_presets_cycle_next(p, always, 0, 0, 0);
@@ -187,6 +197,27 @@ ui_field_id_t ui_presets_field_by_name(ui_presets_t *p, const char *name)
     }
     if (name != NULL && strncmp(name, "mqtt.", 5) == 0) {
         return mqtt_field(p, name + 5);
+    }
+    return ui_field_by_name(name);
+}
+
+ui_field_id_t ui_presets_find_field(const ui_presets_t *p, const char *name)
+{
+    if (name != NULL && strncmp(name, "pc.", 3) == 0) {
+        for (int n = 0; n < UI_PC_FIELDS && p->pc_ids[n][0] != '\0'; n++) {
+            if (strcmp(p->pc_ids[n], name + 3) == 0) {
+                return (ui_field_id_t)(UI_FIELD_PC_FIRST + n);
+            }
+        }
+        return UI_FIELD_NONE;
+    }
+    if (name != NULL && strncmp(name, "mqtt.", 5) == 0) {
+        for (int k = 0; k < p->mqtt.count; k++) {
+            if (strcmp(p->mqtt.key[k], name + 5) == 0) {
+                return (ui_field_id_t)(UI_FIELD_MQTT + k);
+            }
+        }
+        return UI_FIELD_NONE;
     }
     return ui_field_by_name(name);
 }

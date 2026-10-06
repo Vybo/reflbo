@@ -54,6 +54,19 @@ static void test_defaults_are_the_nine_built_ins(void)
     TEST_ASSERT_EQUAL_INT(-1, ui_presets_find(&s_p, "nope"));
 }
 
+/* cmd/preset (spec §12.4): HA's select sends a preset's name, as its options are the names; an automation or
+ * the console may send an id. Names first, so the select always gets the preset it shows. */
+static void test_a_preset_is_found_by_its_name_or_its_id(void)
+{
+    TEST_ASSERT_EQUAL_INT(4, ui_presets_lookup(&s_p, "Rain radar"));
+    TEST_ASSERT_EQUAL_INT(4, ui_presets_lookup(&s_p, "rain"));
+    TEST_ASSERT_EQUAL_INT(-1, ui_presets_lookup(&s_p, "rain radar")); /* names match exactly */
+    TEST_ASSERT_EQUAL_INT(-1, ui_presets_lookup(&s_p, ""));
+    TEST_ASSERT_EQUAL_INT(-1, ui_presets_lookup(&s_p, NULL));
+    snprintf(s_p.presets[1].name, sizeof(s_p.presets[1].name), "%s", "rain"); /* a name that is another's id */
+    TEST_ASSERT_EQUAL_INT(1, ui_presets_lookup(&s_p, "rain"));
+}
+
 static void test_next_follows_cycle_order_and_skips_presets_out_of_it(void)
 {
     TEST_ASSERT_EQUAL_INT(1, ui_presets_next(&s_p, true)); /* home -> indoor */
@@ -1106,6 +1119,14 @@ static void test_pc_readings_and_mqtt_fields_share_a_file(void)
     TEST_ASSERT_EQUAL_INT(2, ui_presets_chart_fields(&s_p, names));
     TEST_ASSERT_EQUAL_STRING("pc.cpu_load", names[0]);
     TEST_ASSERT_EQUAL_STRING("mqtt.outdoor_temperature_23", names[1]);
+    /* the history's feed finds a series' field by its name without adding one (M8) */
+    TEST_ASSERT_EQUAL(UI_FIELD_MQTT, ui_presets_find_field(&s_p, "mqtt.outdoor_temperature_23"));
+    TEST_ASSERT_EQUAL(UI_FIELD_PC_FIRST, ui_presets_find_field(&s_p, "pc.cpu_load"));
+    TEST_ASSERT_EQUAL(UI_FIELD_ENV_TEMP, ui_presets_find_field(&s_p, "env.temp"));
+    TEST_ASSERT_EQUAL(UI_FIELD_NONE, ui_presets_find_field(&s_p, "mqtt.window"));
+    TEST_ASSERT_EQUAL(UI_FIELD_NONE, ui_presets_find_field(&s_p, "pc.gpu_load"));
+    TEST_ASSERT_EQUAL_UINT8(2, s_p.mqtt.count);
+    TEST_ASSERT_EQUAL_STRING("", s_p.pc_ids[1]);
     TEST_ASSERT_TRUE(ui_presets_to_json(&s_p, s_json, sizeof(s_json)) > 0);
     ui_presets_t back;
     TEST_ASSERT_TRUE_MESSAGE(ui_presets_from_json(s_json, &back, s_err, sizeof(s_err)), s_err);
@@ -1117,6 +1138,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_pc_readings_and_mqtt_fields_share_a_file);
     RUN_TEST(test_defaults_are_the_nine_built_ins);
+    RUN_TEST(test_a_preset_is_found_by_its_name_or_its_id);
     RUN_TEST(test_next_follows_cycle_order_and_skips_presets_out_of_it);
     RUN_TEST(test_the_cycle_visits_flights_only_in_sync_mode_always);
     RUN_TEST(test_the_auto_cycle_skips_a_closed_window);

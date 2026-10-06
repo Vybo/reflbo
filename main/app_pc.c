@@ -104,6 +104,16 @@ static void feed_pc(uint32_t now_ms)
     }
 }
 
+/* A series' field now, where it is a fresh number. */
+static void feed(ui_series_t *s, const ui_context_t *ctx)
+{
+    ui_value_t v;
+    ui_resolve(ctx, ui_presets_find_field(app_presets(), s->name), &v);
+    if (v.has_num && v.state == UI_VALUE_FRESH) {
+        ui_series_push(s, ctx->now_ms, v.num);
+    }
+}
+
 void app_pc_feed(bool sample)
 {
     if (!s_hist_up) {
@@ -117,13 +127,25 @@ void app_pc_feed(bool sample)
             continue;
         }
         bool local = strncmp(s->name, "env.", 4) == 0 || strncmp(s->name, "bat.", 4) == 0;
-        if (!s->name[0] || is_pc_name(s->name) || local != sample) { /* each at its source's own rate */
+        bool mqtt = strncmp(s->name, "mqtt.", 5) == 0; /* M8: app_pc_feed_mqtt(), as they arrive */
+        if (!s->name[0] || is_pc_name(s->name) || mqtt || local != sample) { /* each at its source's own rate */
             continue;
         }
-        ui_value_t v;
-        ui_resolve(&ctx, ui_field_by_name(s->name), &v);
-        if (v.has_num && v.state == UI_VALUE_FRESH) {
-            ui_series_push(s, ctx.now_ms, v.num);
+        feed(s, &ctx);
+    }
+}
+
+void app_pc_feed_mqtt(void)
+{
+    if (!s_hist_up) {
+        return;
+    }
+    ui_context_t ctx;
+    app_ui_context(&ctx);
+    for (int i = 0; i < UI_HIST_SERIES; i++) {
+        ui_series_t *s = s_hist.series[i];
+        if (s != NULL && strncmp(s->name, "mqtt.", 5) == 0) {
+            feed(s, &ctx);
         }
     }
 }

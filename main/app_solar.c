@@ -37,9 +37,21 @@ typedef struct {
 EXT_RAM_BSS_ATTR static char s_access[ENERGY_DEV_TOKEN_MAX];
 static uint32_t s_access_until;
 
+static app_solar_state_t s_solar; /* through deep sleep in its own RTC block (main/app.c, M8) */
+
 static app_solar_state_t *st(void)
 {
-    return &app_state()->solar;
+    return &s_solar;
+}
+
+void app_solar_export(app_solar_state_t *out)
+{
+    *out = s_solar;
+}
+
+void app_solar_import(const app_solar_state_t *in)
+{
+    s_solar = *in;
 }
 
 /* The real state, the demo's never being in it (it draws from its own sample day). */

@@ -136,6 +136,7 @@ typedef struct {
     /* The slots that show their field as a visual (M7, D44), by preset and slot; the rest show the value. */
     uint8_t visual_count;
     ui_visual_entry_t visuals[UI_VISUALS_MAX];
+    ui_mqtt_keys_t mqtt; /* the keys the slots' mqtt.<key> fields name (M8, spec §12.5) */
 } ui_presets_t;
 
 /* What a preset sets for its own slots (or cells), for the renderer: their titles (D42; NULL: the field's own label)
@@ -166,10 +167,10 @@ bool ui_presets_offer_builtins(ui_presets_t *p);
 /* The field for PC reading `id` (M7): its entry in the table, or a new one; UI_FIELD_NONE for an id outside the rule
  * (pc_id_valid()) or a table already full. */
 ui_field_id_t ui_presets_pc_field(ui_presets_t *p, const char *id);
-/* A field by its name in presets.json: "env.temp", or "pc.<id>" through ui_presets_pc_field(); UI_FIELD_NONE for
- * neither. */
+/* A field by its name in presets.json: "env.temp", "pc.<id>" through ui_presets_pc_field(), or "mqtt.<key>", whose key
+ * joins the presets' table (spec §12.5); UI_FIELD_NONE for none of them, or for a 33rd key. */
 ui_field_id_t ui_presets_field_by_name(ui_presets_t *p, const char *name);
-/* A field's name in presets.json into `out`; its length, or 0 (and "") for none or a PC entry without an id. */
+/* A field's name in presets.json into `out`; its length, or 0 (and "") for none, or a PC or MQTT entry without one. */
 size_t ui_presets_field_name(const ui_presets_t *p, ui_field_id_t field, char *out, size_t size);
 /* The built-in PC preset's charts and bars from the PC app's first catalogue (spec §5.4, M7): its first four readings
  * as 60 s charts, the next three as bars, each with the reading's own range. Only a preset `pc` on the PC layout

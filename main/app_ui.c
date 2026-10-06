@@ -244,6 +244,7 @@ void app_ui_context(ui_context_t *ctx)
     ctx->pc = app_pc_ui();
     ctx->history = app_pc_history();
     ctx->now_ms = (uint32_t)app_uptime_ms();
+    ctx->mqtt_keys = &s_presets.mqtt; /* M8: the store comes with its task */
 }
 
 void app_ui_render(void)

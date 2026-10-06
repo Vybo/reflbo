@@ -56,7 +56,7 @@
                                    status_sync (D43); 15: the forecast's setup; 16: the presets apart (M7);
                                    17: the PC step (M7); 18: MQTT's settings (M8) */
 #define PRESETS_MAGIC     0x7266707au /* "rfpz": the presets' block */
-#define PRESETS_VERSION   1
+#define PRESETS_VERSION   2 /* 2: the MQTT keys (M8) */
 #define PEEK_MS           60000 /* a button during the night shows the dashboard this long (spec §9.1) */
 #define NIGHT_RECHECK_S   60    /* a night sleep with a button held looks again this often (D16) */
 #define CRITICAL_RECHECK_S 600  /* the critical sleep checks again this often if KEY is held */
@@ -113,8 +113,9 @@ typedef struct {
     util_snapshot_hdr_t hdr;
     ui_presets_t presets;
 } app_presets_snapshot_t;
-_Static_assert(sizeof(app_presets_snapshot_t) <= 4608,
-               "the presets' block leaves RTC FAST memory 3.5 KB of heap at least (spec §6, M7)");
+_Static_assert(sizeof(app_presets_snapshot_t) <= 5376,
+               "the presets' block, with M8's MQTT keys, leaves RTC FAST memory room for the solar state's block and "
+               "about 1.5 KB of heap (spec §6, M8)");
 static RTC_FAST_ATTR app_presets_snapshot_t s_presets_snap;
 static QueueHandle_t s_queue;
 static time_t s_next_alarm; /* the RTC alarm: the next minute slot */

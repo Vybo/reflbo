@@ -13,7 +13,7 @@
 #define UI_HIST_SERIES 16
 #define UI_HIST_VALUES 3600 /* an hour at 1 s, 15 min at 250 ms */
 #define UI_HIST_MINUTES 1440
-#define UI_HIST_NAME_LEN 20 /* a field's name in presets.json: "pc." and a 15-character id */
+#define UI_HIST_NAME_LEN 29 /* a field's name in presets.json: "mqtt." and a 23-byte key, "pc." and a 15-character id */
 
 typedef struct {
     char name[UI_HIST_NAME_LEN]; /* "" for a free series */

@@ -353,6 +353,7 @@ static void preview(const char *method, const char *query, const char *body, uin
         ctx.pc_ids = doc.pc_ids; /* M7: the previewed file's own PC readings */
         ui_titles_t titles;
         ui_presets_titles(&doc, index, &titles);
+        ctx.mqtt_keys = &doc.mqtt; /* the posted document's own keys (spec §12.5) */
         ui_draw_dashboard(fb, &ctx, &doc.presets[index], &titles);
     }
     reply_bmp(fb, out, size, reply);

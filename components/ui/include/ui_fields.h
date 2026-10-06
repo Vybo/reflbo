@@ -6,6 +6,7 @@
 
 #include "datastore.h"
 #include "gfx.h"
+#include "ha_store.h"
 #include "lang.h"
 #include "pc_msg.h"
 #include "util_calendar.h"
@@ -85,7 +86,7 @@ typedef enum {
     UI_FIELD_EN_SELF,
     UI_FIELD_PV_CHART, /* M6d: the day's forecast and the readings, as bars */
     UI_FIELD_EN_FLOW,  /* M6d: the house's energy flow now */
-    UI_FIELD_COUNT,
+    UI_FIELD_COUNT,    /* the built-in fields; the MQTT fields follow */
 } ui_field_id_t;
 
 /* The PC's readings (M7, D44): `pc.<id>` fields are UI_FIELD_PC_FIRST + n, n an entry in the presets' own table of
@@ -98,6 +99,22 @@ static inline bool ui_field_is_pc(ui_field_id_t field)
     return (int)field >= UI_FIELD_PC_FIRST && (int)field < UI_FIELD_PC_FIRST + UI_PC_FIELDS;
 }
 
+/* mqtt.<key> fields (spec §12.5, M8): UI_FIELD_MQTT + k is the presets' key k (ui_presets_t.mqtt), which a
+ * mapping in the store may name. They have no ui_field_info(). */
+#define UI_MQTT_KEYS 32
+#define UI_FIELD_MQTT ((int)UI_FIELD_COUNT)
+
+typedef struct {
+    uint8_t count;
+    char key[UI_MQTT_KEYS][HA_KEY_LEN]; /* in the order presets.json first names them */
+} ui_mqtt_keys_t;
+
+static inline bool ui_field_is_mqtt(int field)
+{
+    return field >= UI_FIELD_MQTT && field < UI_FIELD_MQTT + UI_MQTT_KEYS;
+}
+_Static_assert(UI_FIELD_MQTT + UI_MQTT_KEYS <= UI_FIELD_PC_FIRST, "the MQTT fields end before the PC's begin");
+
 typedef struct {
     const char *id; /* as in presets.json: "env.temp"; "pc" for every PC reading */
     ui_field_kind_t kind;
@@ -109,9 +126,10 @@ typedef struct {
 const ui_field_info_t *ui_field_info(ui_field_id_t field);
 /* UI_FIELD_NONE for an unknown id. */
 ui_field_id_t ui_field_by_name(const char *id);
-/* A field's name in presets.json into `out`: "env.temp", or "pc.<id>" with its id from `pc_ids` (NULL: none). Its
- * length, or 0 (and "") for none. */
-size_t ui_field_name(const char (*pc_ids)[PC_ID_LEN], ui_field_id_t field, char *out, size_t size);
+/* A field's name in presets.json into `out`: "env.temp", "pc.<id>" with its id from `pc_ids` or "mqtt.<key>" with its
+ * key from `mqtt_keys` (NULL: none). Its length, or 0 (and "") for none. */
+size_t ui_field_name(const char (*pc_ids)[PC_ID_LEN], const ui_mqtt_keys_t *mqtt_keys, ui_field_id_t field, char *out,
+                     size_t size);
 /* Whether a field is a number, which a visual can show (spec §5.3): numbers, the battery and the levels. */
 bool ui_field_numeric(ui_field_id_t field);
 
@@ -166,6 +184,8 @@ typedef struct {
     const char (*pc_ids)[PC_ID_LEN]; /* the rendered presets' PC reading ids (ui_presets_t.pc_ids); NULL: none */
     const ui_history_t *history;     /* M7: the charts' history; NULL for none */
     uint32_t now_ms;                 /* the history's clock now */
+    const ha_store_t *mqtt;  /* M7: the MQTT fields' values and the message; NULL for none */
+    const ui_mqtt_keys_t *mqtt_keys; /* the keys of the presets drawn; NULL for none */
 } ui_context_t;
 
 typedef enum {
@@ -214,3 +234,7 @@ typedef struct {
 } ui_value_t;
 
 void ui_resolve(const ui_context_t *ctx, ui_field_id_t field, ui_value_t *out);
+/* The store's entry `i` as a field shows it: its label, unit and value (the catalogue lists them all). */
+void ui_mqtt_value(const ui_context_t *ctx, int i, ui_value_t *out);
+/* Whether a value drawn is a number, which a visual can show: an MQTT field's is when its mapping is (D44). */
+bool ui_value_numeric(const ui_value_t *v);

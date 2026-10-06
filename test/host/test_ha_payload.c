@@ -323,6 +323,30 @@ static void test_the_state_json(void)
     TEST_ASSERT_EQUAL_UINT(0, ha_state_json(&st, s_payload, 16));
 }
 
+/* D41: the failed steps before the MQTT step and why, in their order, the ones that fail no sync included; "none"
+ * with none; a step that doesn't fit leaves an ellipsis, never half a step. */
+static void test_the_sync_error_names_the_failed_steps(void)
+{
+    const char *const names[] = { "wifi", "time", "weather", "air", "radar", "solar", "energy", "pc" };
+    const char *const details[] = { "", "", "HTTP 503", "", "kept", "", "no session", "wrong token" };
+    bool failed[8] = { false };
+    char out[96];
+    TEST_ASSERT_FALSE(ha_sync_error(names, details, failed, 8, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("none", out);
+    failed[2] = failed[6] = true;
+    TEST_ASSERT_TRUE(ha_sync_error(names, details, failed, 8, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("weather: HTTP 503; energy: no session", out);
+    failed[7] = true;
+    TEST_ASSERT_TRUE(ha_sync_error(names, details, failed, 8, out, 41)); /* 37 bytes, the ellipsis and the end */
+    TEST_ASSERT_EQUAL_STRING("weather: HTTP 503; energy: no session…", out);
+    TEST_ASSERT_TRUE(ha_sync_error(names, details, failed, 8, out, 12)); /* not even the first: the ellipsis alone */
+    TEST_ASSERT_EQUAL_STRING("…", out);
+    const char *const bare[] = { "", "", "", "", "", "", "", "" };
+    failed[2] = failed[6] = false;
+    TEST_ASSERT_TRUE(ha_sync_error(names, bare, failed, 8, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("pc", out); /* no detail: the step alone */
+}
+
 /* spec §12.3: twice the expected interval plus 10 min; none without one (manual mode). */
 static void test_expire_after(void)
 {
@@ -432,6 +456,7 @@ int main(void)
     RUN_TEST(test_a_json_path_picks_the_value);
     RUN_TEST(test_deep_payloads_are_refused);
     RUN_TEST(test_the_state_json);
+    RUN_TEST(test_the_sync_error_names_the_failed_steps);
     RUN_TEST(test_expire_after);
     RUN_TEST(test_discovery_matches_its_golden);
     RUN_TEST(test_the_hash_follows_what_discovery_says);

@@ -49,12 +49,13 @@
 #define TETHER_RECHECK_MS 1000
 #define RETRY_S           300  /* after a failed boot with no PC attached */
 #define SNAP_MAGIC        0x72666c62u /* "rflb" */
-#define SNAP_VERSION      18 /* 6: the weather, the air quality and the syncs' state; 7: the rain; 8: split presets;
+#define SNAP_VERSION      19 /* 6: the weather, the air quality and the syncs' state; 7: the rain; 8: split presets;
                                    9: 24 cells (M6c); 10: the solar state and the sync's two steps (M6d);
                                    11: the Developer API's plant (D37); 12: the presets' cycle windows (D41);
                                    13: the presets' titles (D42); 14: the last good sync and the presets'
                                    status_sync (D43); 15: the forecast's setup; 16: the presets apart (M7);
-                                   17: the PC step (M7); 18: MQTT's settings (M8) */
+                                   17: the PC step (M7); 18: MQTT's settings (M8); 19: the MQTT step and the
+                                   crossed-out cloud's scheduled failure (M8) */
 #define PRESETS_MAGIC     0x7266707au /* "rfpz": the presets' block */
 #define PRESETS_VERSION   2 /* 2: the MQTT keys (M8) */
 #define PEEK_MS           60000 /* a button during the night shows the dashboard this long (spec §9.1) */
@@ -733,6 +734,7 @@ static void app_task(void *arg)
             }
             app_config_tick();
             app_sync_wifi_check();
+            app_mqtt_tick();
             app_ui_toast_expire();
             app_radar_loop_tick();
             app_pc_tick(); /* M7: a session's silence */
@@ -776,7 +778,7 @@ static void app_task(void *arg)
             const int64_t deadlines[] = { app_menu_deadline_ms(), app_ui_toast_until_ms(),
                                           app_ui_night() ? s_peek_until_ms : 0, app_config_redraw_ms(),
                                           s_ota_pending ? OTA_VERIFY_MS : 0, app_radar_loop_deadline_ms(),
-                                          app_pc_deadline_ms() };
+                                          app_pc_deadline_ms(), app_mqtt_deadline_ms() };
             for (size_t i = 0; i < sizeof(deadlines) / sizeof(deadlines[0]); i++) {
                 if (deadlines[i] != 0 && deadlines[i] - mono < wait_ms) {
                     wait_ms = deadlines[i] - mono;

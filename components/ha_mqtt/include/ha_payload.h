@@ -75,6 +75,12 @@ typedef struct {
 
 size_t ha_state_json(const ha_state_t *s, char *out, size_t size); /* 0 if `size` is too small */
 
+#define HA_SYNC_ERROR_LEN 96 /* the state's sync_error (D41) */
+/* The state's sync_error (D41): each failed step of `count`, in order, as "name: detail" (the name alone without a
+ * detail), joined by "; "; "none" with none. A step that doesn't fit ends it with an ellipsis. True if any failed. */
+bool ha_sync_error(const char *const names[], const char *const details[], const bool failed[], int count, char *out,
+                   size_t size);
+
 /* spec §12.3: twice the expected interval plus 10 min; 0 (none) without one. */
 uint32_t ha_expire_after_s(uint32_t expected_s);
 

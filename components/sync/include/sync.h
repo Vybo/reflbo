@@ -15,11 +15,11 @@
 
 /*
  * The sync (spec §9.3): Wi-Fi, the time, the weather, the air quality, the weather radar, the PV
- * forecast, the house's energy and the PC (M7), on a task of its own; in sync mode `always` also a refresh of the
- * radar and the house's reading, and from the Solar page a check of the last two. It only fetches:
- * the app task applies the report, as it owns the clock, the RTC, the datastore, the radar's frames
- * and the solar state (spec §3.2). Wi-Fi stays on afterwards; the app turns it off unless config mode
- * or sync mode `always` keeps it.
+ * forecast, the house's energy, the PC (M7) and the MQTT session (M8), on a task of its own; in sync mode `always`
+ * also a refresh of the radar and the house's reading, and from the Solar page a check of the last two. It only
+ * fetches: the app task applies the report, as it owns the clock, the RTC, the datastore, the radar's frames and the
+ * solar state (spec §3.2). Wi-Fi stays on afterwards; the app turns it off unless config mode or sync mode `always`
+ * keeps it.
  */
 
 #define SYNC_DETAIL_LEN 24
@@ -66,6 +66,8 @@ typedef struct {
     char token[SETTINGS_SECRET_LEN]; /* as typed */
 } sync_pc_req_t;
 
+struct sync_report; /* sync_report_t, below */
+
 typedef struct {
     uint8_t kind;  /* sync_kind_t */
     uint8_t steps; /* settings_step_t bits: the data steps that run (D35); the time always does */
@@ -78,9 +80,12 @@ typedef struct {
     sync_solar_req_t solar;
     sync_energy_req_t energy;
     sync_pc_req_t pc; /* M7: a full sync's only */
+    /* M8: the MQTT session on the sync's task within budget_ms, with the report of the steps before it (D41), ESP_OK or why not in `detail`; NULL while MQTT is
+     * off, which skips the step */
+    esp_err_t (*mqtt)(const struct sync_report *so_far, int budget_ms, char *detail, size_t size);
 } sync_request_t;
 
-typedef struct {
+typedef struct sync_report {
     uint8_t kind;                                   /* the request's */
     uint8_t result[SYNC_STEP_COUNT];                /* sync_step_result_t */
     char detail[SYNC_STEP_COUNT][SYNC_DETAIL_LEN];  /* why a step failed or kept: "not found", "HTTP 503", "kept" */
@@ -108,7 +113,8 @@ esp_err_t sync_start(const sync_request_t *req, void (*done)(sync_report_t *repo
 bool sync_running(void);
 /* The step running now, for the progress the web UI shows; SYNC_STEP_COUNT when none runs. */
 sync_step_t sync_step(void);
-const char *sync_step_name(sync_step_t step); /* "wifi", "time", "weather", "air", "radar", "solar", "energy", "pc" */
+/* "wifi", "time", "weather", "air", "radar", "solar", "energy", "pc", "mqtt" */
+const char *sync_step_name(sync_step_t step);
 /* The Developer API's last data replies, for `energy raw` (D37): the inverter's, the battery's and the meter's
  * real-time data and the month's statistics; "" for none. Never the token's. Read them while no sync runs. */
 #define SYNC_ENERGY_RAW_COUNT 4

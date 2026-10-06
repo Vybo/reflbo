@@ -308,6 +308,36 @@ size_t ha_state_json(const ha_state_t *s, char *out, size_t size)
     return ok ? strlen(out) : 0;
 }
 
+bool ha_sync_error(const char *const names[], const char *const details[], const bool failed[], int count, char *out,
+                   size_t size)
+{
+    static const char k_more[] = "\xE2\x80\xA6"; /* … */
+    size_t n = 0;
+    bool any = false;
+    out[0] = '\0';
+    for (int i = 0; i < count; i++) {
+        if (!failed[i]) {
+            continue;
+        }
+        char step[64];
+        snprintf(step, sizeof(step), "%s%s%s%s", any ? "; " : "", names[i], details[i][0] ? ": " : "", details[i]);
+        any = true;
+        size_t len = strlen(step);
+        if (n + len + 1 > size) { /* the rest doesn't fit: an ellipsis where it would go */
+            if (n + sizeof(k_more) <= size) {
+                memcpy(out + n, k_more, sizeof(k_more));
+            }
+            return true;
+        }
+        memcpy(out + n, step, len + 1);
+        n += len;
+    }
+    if (!any) {
+        snprintf(out, size, "%s", "none");
+    }
+    return any;
+}
+
 uint32_t ha_expire_after_s(uint32_t expected_s)
 {
     return expected_s == 0 ? 0 : 2 * expected_s + 600;

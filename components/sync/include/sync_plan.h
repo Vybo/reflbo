@@ -64,7 +64,7 @@ typedef struct {
 } sync_due_t;
 
 bool sync_quiet_at(const sync_schedule_t *s, time_t t);
-/* How long quiet hours last, 0 when they are off or have no minutes (M7: what HA's sensors must outlast). */
+/* How long quiet hours last, 0 when they are off or have no minutes (M8: what HA's sensors must outlast). */
 uint32_t sync_quiet_span_s(const sync_schedule_t *s);
 /* The next scheduled sync strictly after `after`: a time, an interval slot, or in `always` mode the
  * hourly refresh (aligned like interval 60); one inside quiet hours moves to their end. 0 in `manual`. */

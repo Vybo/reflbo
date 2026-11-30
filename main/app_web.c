@@ -285,7 +285,7 @@ static void get_status(uint8_t *out, size_t size, webui_reply_t *reply)
     if (esrc == SETTINGS_ENERGY_SOLAX_DEV && ss->site.plant_id[0] != '\0') {
         cJSON_AddStringToObject(energy, "plant", ss->site.plant_id); /* the Developer API's, found once (D37) */
     }
-    /* spec §10.3, M7: MQTT, the last sync's session, sync mode `always`'s connection and a test's result */
+    /* spec §10.3, M8: MQTT, the last sync's session, sync mode `always`'s connection and a test's result */
     app_mqtt_status_t ms;
     app_mqtt_status(&ms);
     cJSON *mqtt = cJSON_AddObjectToObject(o, "mqtt");
@@ -574,7 +574,7 @@ static void patch_settings(const char *body, uint8_t *out, size_t size, webui_re
         reply_error(reply, out, size, 500, "the keys weren't saved");
     } else {
         if (broker_pass) {
-            app_mqtt_password_changed(); /* a kept connection logs in again with it (M7) */
+            app_mqtt_password_changed(); /* a kept connection logs in again with it (M8) */
         }
         get_settings(out, size, reply);
     }

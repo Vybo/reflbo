@@ -186,7 +186,7 @@ static inline bool fixture_screen(const char *name, gfx_fb_t *fb)
         snprintf(text, sizeof(text), "%s: %s", lang_str(lang, LS_T_PRESET), "Indoor");
         ui_draw_toast(fb, text);
         return true;
-    } else if (strncmp(name, "message", 7) == 0) { /* M7: Home Assistant's message over the dashboard */
+    } else if (strncmp(name, "message", 7) == 0) { /* M8: Home Assistant's message over the dashboard */
         ui_context_t ctx;
         ui_preset_t preset;
         bool inverted = strstr(name, "inverted") != NULL;

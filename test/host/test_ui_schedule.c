@@ -148,7 +148,7 @@ static void test_a_step_runs_nothing_late(void)
     TEST_ASSERT_EQUAL_INT(0, order[0]);
 }
 
-/* M7: the longest night the schedule starts (HA's sensors outlast it, spec §12.3); none while it is off. */
+/* M8: the longest night the schedule starts (HA's sensors outlast it, spec §12.3); none while it is off. */
 static void test_the_longest_night(void)
 {
     ui_schedule_t s = { .enabled = true, .count = 3 };

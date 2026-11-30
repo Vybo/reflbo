@@ -86,7 +86,7 @@ typedef enum {
     UI_FIELD_EN_SELF,
     UI_FIELD_PV_CHART, /* M6d: the day's forecast and the readings, as bars */
     UI_FIELD_EN_FLOW,  /* M6d: the house's energy flow now */
-    UI_FIELD_HA_MESSAGE, /* M7 (D32): Home Assistant's message */
+    UI_FIELD_HA_MESSAGE, /* M8 (D32): Home Assistant's message */
     UI_FIELD_COUNT,    /* the built-in fields; the MQTT fields follow */
 } ui_field_id_t;
 
@@ -185,7 +185,7 @@ typedef struct {
     const char (*pc_ids)[PC_ID_LEN]; /* the rendered presets' PC reading ids (ui_presets_t.pc_ids); NULL: none */
     const ui_history_t *history;     /* M7: the charts' history; NULL for none */
     uint32_t now_ms;                 /* the history's clock now */
-    const ha_store_t *mqtt;  /* M7: the MQTT fields' values and the message; NULL for none */
+    const ha_store_t *mqtt;  /* M8: the MQTT fields' values and the message; NULL for none */
     const ui_mqtt_keys_t *mqtt_keys; /* the keys of the presets drawn; NULL for none */
     bool mqtt_failed;        /* the last MQTT session failed: the status bar's mark (spec §5.2) */
 } ui_context_t;

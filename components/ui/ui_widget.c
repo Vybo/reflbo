@@ -980,7 +980,7 @@ static void draw_labelled(gfx_fb_t *fb, gfx_rect_t r, ui_size_t size, const ui_v
             }
         }
         if (v->kind == UI_FK_TEXT && v->state != UI_VALUE_MISSING && gfx_text_width(tf, value) > body.w - 12) {
-            draw_wrapped(fb, tf, body, value); /* a message, or an MQTT text (M7) */
+            draw_wrapped(fb, tf, body, value); /* a message, or an MQTT text (M8) */
             return;
         }
         gfx_text_ellipsize(tf, value, body.w - 12, fit, sizeof(fit));

@@ -844,7 +844,7 @@ test('the Sync page says why a step was kept or skipped', async () => {
   assert.match(text(main), /House energyskipped: no source/);
 });
 
-test('the Sync page shows the MQTT step, whose switch is on the MQTT page (M7)', async () => {
+test('the Sync page shows the MQTT step, whose switch is on the MQTT page (M8)', async () => {
   const last = { at: 1790880000, failed: 'mqtt', detail: 'no broker',
                  steps: { wifi: 'ok', time: 'ok', weather: 'ok', air: 'ok', radar: 'ok', solar: 'ok', energy: 'skipped',
                           mqtt: 'failed' },

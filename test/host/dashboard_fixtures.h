@@ -469,7 +469,7 @@ static inline bool fixture_dashboard(const char *name, ui_context_t *ctx, ui_pre
         fixture_pc(ctx, preset, false, false);
         s_fix_pc.since = 0;
         s_fix_pc.name[0] = '\0';
-    } else if (strcmp(name, "mqtt_grid") == 0) { /* M7: MQTT fields, fresh, a text, stale, missing, unmapped */
+    } else if (strcmp(name, "mqtt_grid") == 0) { /* M8: MQTT fields, fresh, a text, stale, missing, unmapped */
         *preset = fixture_preset("indoor");
         for (int k = 0; k < 6; k++) {
             preset->slots[k] = (uint8_t)FIX_MQTT(k);
@@ -498,7 +498,7 @@ static inline bool fixture_dashboard(const char *name, ui_context_t *ctx, ui_pre
         n = fixture_rows(tree, n, 2, 6, 0);
         fixture_split(preset, tree, (size_t)n, k_fields, sizeof(k_fields));
         fixture_mqtt(ctx);
-    } else if (strcmp(name, "home_mqtt_failed") == 0) { /* M7: the last MQTT session failed (spec §5.2) */
+    } else if (strcmp(name, "home_mqtt_failed") == 0) { /* M8: the last MQTT session failed (spec §5.2) */
         *preset = fixture_preset("home");
         ctx->mqtt_failed = true;
         ctx->wifi = UI_WIFI_ON;

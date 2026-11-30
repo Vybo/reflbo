@@ -226,7 +226,7 @@ static void test_the_wifi_section_asks_before_it_forgets_anything(void)
     TEST_ASSERT_NULL(ui_menu_question(UI_MI_REBOOT, en));
 }
 
-/* Spec §5.7: Info gains the IP address and the MAC with M4, the last sync with M5, MQTT with M7 (last, so the
+/* Spec §5.7: Info gains the IP address and the MAC with M4, the last sync with M5, MQTT with M8 (last, so the
  * first screen stays as it was). */
 static void test_info_shows_the_network_addresses(void)
 {

@@ -40,6 +40,8 @@ static bool s_started;           /* the client's task runs */
 static ha_conn_t s_conn;         /* the next session's: set on the app task as a sync starts */
 static bool s_keeping;           /* sync mode `always` keeps the client */
 static const sync_report_t *volatile s_so_far; /* D41: the running sync's report, during its MQTT step */
+
+static void publish_state(int64_t now);
 static bool s_energy_pending;    /* sync mode `always`: a value of the house's energy came since its last reading */
 static int64_t s_energy_ms;      /* app_uptime_ms() of that reading; 0 for none */
 static int64_t s_published_ms = -1;
@@ -455,7 +457,16 @@ static void apply_command(void *arg)
         s_state_now = true;
     }
     if (s_state_now && s_keeping) {
-        s_check_ms = 0; /* sync mode `always`: the next tick publishes it; a sync's session does at its end */
+        /* sync mode `always`: at once, before a change that leaves it (the mode, quiet hours) drops the client at the
+         * next tick, whose REQ_DROP the client then takes after this publish (D47 review); a sync's session
+         * publishes it at its end */
+        ha_mqtt_status_t hs;
+        ha_mqtt_status(&hs);
+        if (hs.connected) {
+            publish_state(app_uptime_ms());
+        } else {
+            s_check_ms = 0;
+        }
     }
     free(c);
 }
@@ -649,6 +660,29 @@ esp_err_t app_mqtt_sync_step(const sync_report_t *so_far, int budget_ms, char *d
     return err;
 }
 
+/* Sync mode `always`: the state when it is due, or at once after a command (s_state_now), on the kept client. */
+static void publish_state(int64_t now)
+{
+    ha_state_t state;
+    build_state(&state);
+    EXT_RAM_BSS_ATTR static char json[HA_STATE_MAX], same[HA_STATE_MAX];
+    ha_state_t still = state;
+    still.uptime_s = 0;
+    still.has_rssi = false; /* the signal jitters: it goes out with the 5-min state, not as a change */
+    ha_state_json(&still, same, sizeof(same));
+    bool changed = strcmp(same, s_published) != 0;
+    if (s_state_now || ha_state_due(changed, s_published_ms < 0 ? -1 : (now - s_published_ms) / 1000)) {
+        if (ha_state_json(&state, json, sizeof(json)) > 0) {
+            ha_mqtt_publish_state(json);
+        } else {
+            ESP_LOGE(TAG, "the state doesn't fit: left out");
+        }
+        memcpy(s_published, same, sizeof(s_published));
+        s_published_ms = now;
+        s_state_now = false;
+    }
+}
+
 /* Sync mode `always` (spec §12.9): connected while it keeps Wi-Fi on the network; the state on a change, at
  * most every 30 s, at once after a command, and every 5 min, with the retained values again. */
 void app_mqtt_tick(void)
@@ -698,24 +732,7 @@ void app_mqtt_tick(void)
         ha_mqtt_resubscribe(); /* a value that doesn't change stays fresh */
         s_resubscribe_ms = now + RESUBSCRIBE_MS;
     }
-    ha_state_t state;
-    build_state(&state);
-    EXT_RAM_BSS_ATTR static char json[HA_STATE_MAX], same[HA_STATE_MAX];
-    ha_state_t still = state;
-    still.uptime_s = 0;
-    still.has_rssi = false; /* the signal jitters: it goes out with the 5-min state, not as a change */
-    ha_state_json(&still, same, sizeof(same));
-    bool changed = strcmp(same, s_published) != 0;
-    if (s_state_now || ha_state_due(changed, s_published_ms < 0 ? -1 : (now - s_published_ms) / 1000)) {
-        if (ha_state_json(&state, json, sizeof(json)) > 0) {
-            ha_mqtt_publish_state(json);
-        } else {
-            ESP_LOGE(TAG, "the state doesn't fit: left out");
-        }
-        memcpy(s_published, same, sizeof(s_published));
-        s_published_ms = now;
-        s_state_now = false;
-    }
+    publish_state(now);
 }
 
 int64_t app_mqtt_deadline_ms(void)

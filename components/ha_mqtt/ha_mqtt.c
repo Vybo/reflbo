@@ -437,6 +437,9 @@ static bool publish_payloads(int64_t end_ms)
     bool ok = true;
     EXT_RAM_BSS_ATTR static char was[HA_PRESETS_MAX * HA_TOPIC_MAX], now[HA_PRESETS_MAX * HA_TOPIC_MAX];
     size_t was_len = disc ? cycle_topics_saved(was, sizeof(was)) : 0, now_len = 0;
+    if (was_len > 0 && was[was_len - 1] != '\0') {
+        was_len = 0; /* not a list this image wrote: never an empty message to a topic read out of it (D47 review) */
+    }
     for (int i = HA_DISC_FIXED; i < s_payloads.count && i < HA_DISC_MAX; i++) {
         size_t n = strlen(s_payloads.topic[i]) + 1;
         if (n > 1 && now_len + n <= sizeof(now)) {

@@ -3,6 +3,7 @@
 
 #include "app.h"
 #include "app_internal.h"
+#include "energy_mqtt.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -121,7 +122,12 @@ bool app_sync_running(void)
 bool app_sync_failed(void)
 {
     const app_sync_state_t *s = st();
-    return s->last_at != 0 && sync_report_failed(s->last_result); /* not for the house's energy (D36) */
+    return s->last_at != 0 && sync_report_failed(s->last_result); /* not for the house's energy or MQTT (D36, D32) */
+}
+
+bool app_sync_mark_failed(void)
+{
+    return st()->sched_failed;
 }
 
 time_t app_sync_ok_at(void)
@@ -257,14 +263,17 @@ static void apply(void *arg)
         apply_refresh(r);
         return;
     }
+    int64_t moved_ms = 0;
     if (r->result[SYNC_STEP_TIME] == SYNC_STEP_OK) {
-        int64_t moved_ms = 0;
         esp_err_t err = timekeeping_apply_true_time(r->ntp_utc_us, r->ntp_mono_us, &moved_ms);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "setting the time: %s", esp_err_to_name(err));
         } else if (moved_ms > 1000 || moved_ms < -1000) {
             ESP_LOGI(TAG, "the clock moved %lld ms", (long long)moved_ms);
         }
+    }
+    if (r->energy_local && moved_ms != 0) { /* D40: after a lost clock (D9) its values came dated in 2000 */
+        energy_mqtt_shift(&r->energy, (moved_ms + (moved_ms >= 0 ? 500 : -500)) / 1000);
     }
     time_t now = time(NULL);
     if (r->result[SYNC_STEP_WEATHER] == SYNC_STEP_OK) {
@@ -289,9 +298,15 @@ static void apply(void *arg)
     sync_history_record(&st()->history, s_started_by, ok, now);
     if (ok) {
         st()->ok_at = (uint32_t)started; /* the status bar's time (spec §5.2, D43), as Info ▸ Last sync counts it */
+        st()->sched_failed = false;
+    } else if (s_started_by.at != 0) {
+        st()->sched_failed = true; /* spec §5.2: a scheduled sync's, not one on demand (M5 review) */
     }
-    ESP_LOGI(TAG, "sync %s%s%s", ok ? "done" : "failed at ", ok ? "" : sync_step_name(st()->last_failed_step),
-             ok ? "" : st()->last_detail[st()->last_failed_step]);
+    ESP_LOGI(TAG, "sync %s%s%s%s", ok ? "done" : "failed at ", ok ? "" : sync_step_name(st()->last_failed_step),
+             ok ? "" : ": ", ok ? "" : st()->last_detail[st()->last_failed_step]); /* "failed at weather: HTTP 503" */
+    if (r->result[SYNC_STEP_MQTT] == SYNC_STEP_FAILED) {
+        ESP_LOGW(TAG, "MQTT: %s", r->detail[SYNC_STEP_MQTT]);
+    }
     app_pc_report(r); /* M7: a PC found may start a session, which keeps Wi-Fi; before a new sync may start */
     s_active = false; /* the report is applied: the next sync may overwrite it */
     release_wifi();
@@ -331,6 +346,11 @@ static esp_err_t start(bool manual, sync_due_t due)
     req.pc = (sync_pc_req_t){ .enabled = set->pc_enabled, .port = set->pc_port }; /* M7: the PC step */
     snprintf(req.pc.host, sizeof(req.pc.host), "%s", set->pc_host);
     app_secret_get(SETTINGS_SECRET_PC_TOKEN, req.pc.token, sizeof(req.pc.token));
+    if (app_mqtt_on()) { /* M8 (spec §9.3): the last step */
+        app_mqtt_prepare();
+        req.mqtt = app_mqtt_sync_step;
+        req.energy_mqtt = set->energy_source == SETTINGS_ENERGY_MQTT ? app_mqtt_energy : NULL; /* D40 */
+    }
     esp_err_t err = sync_start(&req, done);
     if (err == ESP_OK) {
         s_active = true;
@@ -467,6 +487,7 @@ esp_err_t app_sync_check(void)
     req = (sync_request_t){ .kind = SYNC_KIND_CHECK, .steps = SETTINGS_STEPS_ALL, .lat_e4 = set->lat_e4,
                             .lon_e4 = set->lon_e4, .now = timekeeping_valid() ? (uint32_t)time(NULL) : 0 };
     app_solar_request(&req.solar, &req.energy); /* asked for: the steps' switches don't hold it back */
+    req.energy_mqtt = set->energy_source == SETTINGS_ENERGY_MQTT && app_mqtt_on() ? app_mqtt_energy : NULL; /* D40 */
     esp_err_t err = sync_start(&req, done);
     if (err == ESP_OK) {
         s_active = true;
@@ -517,7 +538,7 @@ static void refresh_tick(time_t now)
     const settings_t *set = app_settings();
     bool radar = (set->sync_steps & SETTINGS_STEP_RADAR) && now >= s_radar_next;
     bool energy = (set->sync_steps & SETTINGS_STEP_ENERGY) && set->energy_source != SETTINGS_ENERGY_OFF &&
-                  now >= s_energy_next;
+                  set->energy_source != SETTINGS_ENERGY_MQTT && now >= s_energy_next; /* MQTT's come by themselves */
     if (s_active || (!radar && !energy)) {
         return;
     }
@@ -595,11 +616,32 @@ void app_sync_summary(char *out, size_t size)
     lang_format_time(local.tm_hour, local.tm_min, 0, app_settings()->clock_24h, false, when, sizeof(when), &suffix);
     static const lang_str_t k_steps[SYNC_STEP_COUNT] = { LS_SYNC_STEP_WIFI,  LS_SYNC_STEP_TIME,  LS_SYNC_STEP_WEATHER,
                                                          LS_SYNC_STEP_AIR,   LS_SYNC_STEP_RADAR, LS_SYNC_STEP_SOLAR,
-                                                         LS_SYNC_STEP_ENERGY, LS_SYNC_STEP_PC };
+                                                         LS_SYNC_STEP_ENERGY, LS_SYNC_STEP_PC, LS_SYNC_STEP_MQTT };
     if (s->last_failed_step >= SYNC_STEP_COUNT) {
         snprintf(out, size, "%s%s%s OK", when, suffix[0] ? " " : "", suffix);
     } else {
         snprintf(out, size, "%s%s%s %s: %s", when, suffix[0] ? " " : "", suffix,
                  lang_str(lang, k_steps[s->last_failed_step]), s->last_detail[s->last_failed_step]);
     }
+}
+
+/* D41: what HA's state says of the syncs. While one runs, its start on the clock it has now (the time step may have
+ * moved it) and the next the schedule plans after it, retries aside; otherwise the last one's start and the planned
+ * next. 0 for none: no sync since the cold boot, or manual mode. */
+time_t app_sync_started_at(void)
+{
+    if (s_active && !s_refresh) {
+        return time(NULL) - (time_t)((esp_timer_get_time() - s_started_mono) / 1000000);
+    }
+    return (time_t)st()->last_at;
+}
+
+time_t app_sync_next_at(void)
+{
+    if (!(s_active && !s_refresh)) {
+        return st()->due.at;
+    }
+    sync_schedule_t s;
+    schedule_from_settings(&s);
+    return sync_next_scheduled(&s, time(NULL));
 }

@@ -24,6 +24,7 @@
 static const char *TAG = "netmgr";
 
 _Static_assert(NETMGR_REASON_ASSOC_LEAVE == WIFI_REASON_ASSOC_LEAVE, "netmgr_link.h mirrors the driver");
+_Static_assert(NETMGR_REASON_STA_LEAVING == WIFI_REASON_STA_LEAVING, "netmgr_link.h mirrors the driver");
 
 #define TASK_STACK      6144
 #define TASK_PRIORITY   4 /* below the app (5) and the buttons (6) */
@@ -431,6 +432,9 @@ static netmgr_test_t join(const char *ssid, const char *pass, const uint8_t *bss
                       : bits & EV_FAILED ? reason_result(s_reason)
                                          : NETMGR_TEST_FAILED;
     if (r != NETMGR_TEST_OK) {
+        /* the driver's reason (0: none came) tells a changed network from a weak one */
+        ESP_LOGI(TAG, "\"%s\"%s: %s, reason %u", ssid, bssid != NULL ? " where last found" : "", netmgr_test_name(r),
+                 s_reason);
         esp_wifi_disconnect();
     }
     s_joining = false;

@@ -9,6 +9,7 @@
 #include "datastore.h"
 #include "energy.h"
 #include "esp_err.h"
+#include "ha_mqtt.h"
 #include "radar_fetch.h"
 #include "scheduler.h"
 #include "settings.h"
@@ -35,6 +36,7 @@ typedef struct {
     uint8_t last_result[SYNC_STEP_COUNT]; /* sync_step_result_t */
     uint8_t last_failed_step;   /* the first step that failed; SYNC_STEP_COUNT if none */
     char last_detail[SYNC_STEP_COUNT][SYNC_DETAIL_LEN]; /* why each step failed, kept or was skipped */
+    bool sched_failed;          /* a scheduled sync failed, and none worked since: the crossed-out cloud (spec §5.2) */
 } app_sync_state_t;
 
 /* The PV forecast and the house's energy (main/app_solar.c, spec §11.5, §11.6): kept through deep sleep
@@ -65,8 +67,7 @@ typedef struct {
     time_t cold_boot_at;  /* for Info > Uptime; 0 while the clock is unset */
     bool critical;        /* the critical-battery screen is up (spec §8) */
     bool first_run;       /* settings.json didn't exist at boot: the first-run screen (spec §5.5) */
-    app_sync_state_t sync;
-    app_solar_state_t solar; /* M6d */
+    app_sync_state_t sync; /* M6d's solar state is apart: its own block in RTC FAST memory (M8, spec §6) */
 } app_ui_state_t;
 
 /* Kconfig settings, the built-in presets and an empty datastore. */
@@ -83,6 +84,9 @@ ui_presets_t *app_presets(void);
 /* The presets through deep sleep, apart from app_ui_state_t: RTC slow memory can't hold them as they grow. */
 void app_ui_export_presets(ui_presets_t *out);
 void app_ui_import_presets(const ui_presets_t *in);
+/* The solar state through deep sleep, apart from app_ui_state_t: RTC slow memory holds the MQTT values from M8. */
+void app_solar_export(app_solar_state_t *out);
+void app_solar_import(const app_solar_state_t *in);
 
 /* Applies the settings that live outside the app: time zone, sensor offsets, freshness, panel rate. */
 void app_ui_apply_settings(void);
@@ -170,8 +174,11 @@ void app_sync_toggle_always(void);
 bool app_sync_active(void);      /* a sync or a radar-only refresh runs */
 bool app_sync_refreshing(void);  /* what runs is a refresh or a check (spec §9.3): not shown as a sync */
 bool app_sync_running(void);     /* a sync runs, or waits for a refresh to end: what the screens show */
-bool app_sync_failed(void);      /* the last sync failed a step */
+bool app_sync_failed(void);      /* the last sync failed a step, the house's energy, the PC and MQTT aside (D36, D44, D32) */
+bool app_sync_mark_failed(void); /* the status bar's crossed-out cloud: a scheduled sync failed (spec §5.2) */
 time_t app_sync_ok_at(void);     /* when the last sync that succeeded started (UTC); 0 = none since the cold boot */
+time_t app_sync_started_at(void); /* D41: the running sync's start, else the last one's; 0 = none */
+time_t app_sync_next_at(void);    /* D41: the next planned sync (a running one: the schedule's next); 0 = none */
 bool app_sync_holds_wifi(void);  /* sync mode `always` keeps Wi-Fi now */
 bool app_sync_wifi_pending(void); /* Wi-Fi is on, but nothing needs it: awake until it is off */
 void app_sync_wifi_check(void);   /* turns that Wi-Fi off, once a web reply has gone out */
@@ -279,6 +286,7 @@ const char *app_pc_saved_preset(void);
 void app_pc_defer_night(time_t until); /* a schedule's night during a session: it starts at the session's end */
 void app_pc_settings_saved(uint8_t mode); /* leaving `always` by hand ends a session (the owner, 2026-10-21) */
 void app_pc_feed(bool sample);     /* the charts' other fields: at a sample (`env.*`, `bat.*`) or a sync (the rest) */
+void app_pc_feed_mqtt(void);       /* M8: the charts' `mqtt.*` fields, as their values arrive */
 const ui_pc_t *app_pc_ui(void);    /* what a render draws now */
 const ui_history_t *app_pc_history(void); /* NULL until a chart needs it */
 void app_pc_status(app_pc_status_t *out);
@@ -327,6 +335,48 @@ void app_clock_moved(int64_t delta_s);
 int64_t app_uptime_ms(void); /* milliseconds since boot, unmoved by clock changes: toasts, menu */
 /* Logs, NVS and the console, as a board that stays awake has them (spec §3.3): a sync needs NVS. */
 void app_alive(void);
+
+/* MQTT and Home Assistant (main/app_mqtt.c, spec §12, D32). */
+bool app_mqtt_on(void);      /* on, with a broker */
+void app_mqtt_prepare(void); /* as a sync starts: the client, and the session's settings */
+esp_err_t app_mqtt_sync_step(const sync_report_t *so_far, int budget_ms, char *detail,
+                             size_t size); /* sync_request_t.mqtt */
+void app_mqtt_tick(void);    /* sync mode `always`'s connection and state; call from the app loop */
+int64_t app_mqtt_deadline_ms(void); /* app_uptime_ms() of its next look at the state; 0 when it keeps none */
+void app_mqtt_settings_changed(const settings_t *before); /* a kept connection starts again with them */
+void app_mqtt_password_changed(void);
+bool app_mqtt_failed(void);  /* the status bar's MQTT mark (spec §5.2) */
+/* The house's reading from the mapped MQTT values (D40, spec §12.11): sync_request_t.energy_mqtt, on the sync's task,
+ * built on the app task. */
+bool app_mqtt_energy(energy_reading_t *out, char *detail, size_t size);
+void app_mqtt_summary(char *out, size_t size); /* Info ▸ MQTT: "Off", "12:05 OK", "Connected" */
+/* The mapped fields' values and the message (spec §12.5, §12.7), kept in RTC memory through deep sleep: a
+ * routine wake keeps them, anything else reads the mappings again. */
+void app_mqtt_boot(bool warm);
+void app_mqtt_seal(void); /* before a deep sleep */
+void app_mqtt_clock_moved(int64_t delta_s); /* the clock moved: values keep their age */
+const ha_store_t *app_mqtt_store(void); /* as a render draws them */
+void app_mqtt_key(board_button_t button, gesture_t gesture); /* a dashboard gesture, for HA (spec §12.8) */
+bool app_mqtt_banner(void);  /* the message's banner shows (spec §12.7) */
+void app_mqtt_dismiss(void); /* KEY short took it away */
+/* The console (spec §15): `field set ha.message`, `field set|clear mqtt.<key>` and `mqtt status`. */
+void app_mqtt_set_message(const char *text);
+bool app_mqtt_set_value(const char *key, const char *text, char *err, size_t size);
+bool app_mqtt_clear_value(const char *key);
+void app_mqtt_print_status(void);
+/* The web UI (spec §10.3). */
+typedef struct {
+    bool on;       /* app_mqtt_on() */
+    bool keeping;  /* sync mode `always` keeps the client */
+    bool password_set;
+    ha_mqtt_status_t client;
+} app_mqtt_status_t;
+void app_mqtt_status(app_mqtt_status_t *out);
+size_t app_mqtt_fields_json(char *out, size_t size);   /* mqtt_fields.json as saved; 0 if it doesn't fit */
+esp_err_t app_mqtt_replace_fields(const ha_fields_t *f);
+/* Starts a test connection with the saved settings: ESP_ERR_INVALID_ARG without a host, ESP_ERR_INVALID_STATE
+ * while the board has only its own network; app_mqtt_status() reports how it went. */
+esp_err_t app_mqtt_test(void);
 
 /* The `field`, `preset` and `night` console commands (main/app_cmds.c); call after diag_start(). */
 void app_register_commands(void);

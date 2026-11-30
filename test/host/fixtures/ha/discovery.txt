@@ -1,0 +1,102 @@
+homeassistant/sensor/reflbo-bb94/temperature/config
+{"name":"Temperature","unique_id":"reflbo-bb94_temperature","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.temp }}","device_class":"temperature","unit_of_measurement":"°C","state_class":"measurement","expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/sensor/reflbo-bb94/humidity/config
+{"name":"Humidity","unique_id":"reflbo-bb94_humidity","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.hum }}","device_class":"humidity","unit_of_measurement":"%","state_class":"measurement","expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/sensor/reflbo-bb94/battery/config
+{"name":"Battery","unique_id":"reflbo-bb94_battery","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.bat_pct }}","device_class":"battery","unit_of_measurement":"%","state_class":"measurement","expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/sensor/reflbo-bb94/charging/config
+{"name":"Charging","unique_id":"reflbo-bb94_charging","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.charging }}","device_class":"enum","options":["unknown","discharging","charging","full"],"expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/sensor/reflbo-bb94/battery_voltage/config
+{"name":"Battery voltage","unique_id":"reflbo-bb94_battery_voltage","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.bat_v }}","device_class":"voltage","unit_of_measurement":"V","state_class":"measurement","entity_category":"diagnostic","expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/sensor/reflbo-bb94/rssi/config
+{"name":"Wi-Fi signal","unique_id":"reflbo-bb94_rssi","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.rssi }}","device_class":"signal_strength","unit_of_measurement":"dBm","state_class":"measurement","entity_category":"diagnostic","expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/sensor/reflbo-bb94/last_sync/config
+{"name":"Last sync","unique_id":"reflbo-bb94_last_sync","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.last_sync }}","device_class":"timestamp","entity_category":"diagnostic","expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/binary_sensor/reflbo-bb94/sync_problem/config
+{"name":"Sync problem","unique_id":"reflbo-bb94_sync_problem","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ 'ON' if value_json.sync_problem else 'OFF' }}","device_class":"problem","entity_category":"diagnostic","expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/sensor/reflbo-bb94/sync_error/config
+{"name":"Sync error","unique_id":"reflbo-bb94_sync_error","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.sync_error }}","entity_category":"diagnostic","expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/sensor/reflbo-bb94/last_ok_sync/config
+{"name":"Last successful sync","unique_id":"reflbo-bb94_last_ok_sync","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.last_ok_sync }}","device_class":"timestamp","entity_category":"diagnostic","expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/sensor/reflbo-bb94/next_sync/config
+{"name":"Next sync","unique_id":"reflbo-bb94_next_sync","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.next_sync }}","device_class":"timestamp","entity_category":"diagnostic","expire_after":173400,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/select/reflbo-bb94/preset/config
+{"name":"Preset","unique_id":"reflbo-bb94_preset","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.preset_name }}","command_topic":"reflbo/reflbo-bb94/cmd/preset","options":["Home","Indoor","Weather","Focus clock","Rain radar","Flights"],"qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/button/reflbo-bb94/sync_now/config
+{"name":"Sync now","unique_id":"reflbo-bb94_sync_now","command_topic":"reflbo/reflbo-bb94/cmd/sync","payload_press":"PRESS","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/button/reflbo-bb94/next_preset/config
+{"name":"Next preset","unique_id":"reflbo-bb94_next_preset","command_topic":"reflbo/reflbo-bb94/cmd/next","payload_press":"PRESS","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/notify/reflbo-bb94/message/config
+{"name":"Message","unique_id":"reflbo-bb94_message","command_topic":"reflbo/reflbo-bb94/cmd/message","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/device_automation/reflbo-bb94/key_short/config
+{"automation_type":"trigger","topic":"reflbo/reflbo-bb94/action","type":"button_short_press","subtype":"button_1","payload":"key_short","device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/device_automation/reflbo-bb94/key_double/config
+{"automation_type":"trigger","topic":"reflbo/reflbo-bb94/action","type":"button_double_press","subtype":"button_1","payload":"key_double","device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/device_automation/reflbo-bb94/key_long/config
+{"automation_type":"trigger","topic":"reflbo/reflbo-bb94/action","type":"button_long_press","subtype":"button_1","payload":"key_long","device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/device_automation/reflbo-bb94/boot_short/config
+{"automation_type":"trigger","topic":"reflbo/reflbo-bb94/action","type":"button_short_press","subtype":"button_2","payload":"boot_short","device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/device_automation/reflbo-bb94/boot_double/config
+{"automation_type":"trigger","topic":"reflbo/reflbo-bb94/action","type":"button_double_press","subtype":"button_2","payload":"boot_double","device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/device_automation/reflbo-bb94/boot_long/config
+{"automation_type":"trigger","topic":"reflbo/reflbo-bb94/action","type":"button_long_press","subtype":"button_2","payload":"boot_long","device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/switch/reflbo-bb94/auto_cycle/config
+{"name":"Auto-cycle","unique_id":"reflbo-bb94_auto_cycle","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ 'ON' if value_json.cycle else 'OFF' }}","command_topic":"reflbo/reflbo-bb94/cmd/cycle","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/number/reflbo-bb94/cycle_interval/config
+{"name":"Cycle interval","unique_id":"reflbo-bb94_cycle_interval","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.cycle_s }}","command_topic":"reflbo/reflbo-bb94/cmd/cycle_s","min":10,"max":3600,"step":1,"mode":"box","unit_of_measurement":"s","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/select/reflbo-bb94/sync_mode/config
+{"name":"Sync mode","unique_id":"reflbo-bb94_sync_mode","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.sync_mode }}","command_topic":"reflbo/reflbo-bb94/cmd/sync_mode","options":["times","interval","always","manual"],"entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/number/reflbo-bb94/sync_interval/config
+{"name":"Sync interval","unique_id":"reflbo-bb94_sync_interval","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.sync_interval_min }}","command_topic":"reflbo/reflbo-bb94/cmd/sync_interval","min":15,"max":1440,"step":1,"mode":"box","unit_of_measurement":"min","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/switch/reflbo-bb94/quiet_hours/config
+{"name":"Quiet hours","unique_id":"reflbo-bb94_quiet_hours","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ 'ON' if value_json.quiet else 'OFF' }}","command_topic":"reflbo/reflbo-bb94/cmd/quiet","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/switch/reflbo-bb94/schedule/config
+{"name":"Schedule","unique_id":"reflbo-bb94_schedule","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ 'ON' if value_json.schedule else 'OFF' }}","command_topic":"reflbo/reflbo-bb94/cmd/schedule","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/number/reflbo-bb94/display_update/config
+{"name":"Display update","unique_id":"reflbo-bb94_display_update","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ value_json.display_min }}","command_topic":"reflbo/reflbo-bb94/cmd/display_min","min":1,"max":15,"step":1,"mode":"box","unit_of_measurement":"min","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/switch/reflbo-bb94/in_cycle_home/config
+{"name":"In the cycle: Home","unique_id":"reflbo-bb94_in_cycle_home","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ 'ON' if 'home' in value_json.cycle_presets else 'OFF' }}","command_topic":"reflbo/reflbo-bb94/cmd/in_cycle/home","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/switch/reflbo-bb94/in_cycle_indoor/config
+{"name":"In the cycle: Indoor","unique_id":"reflbo-bb94_in_cycle_indoor","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ 'ON' if 'indoor' in value_json.cycle_presets else 'OFF' }}","command_topic":"reflbo/reflbo-bb94/cmd/in_cycle/indoor","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/switch/reflbo-bb94/in_cycle_weather/config
+{"name":"In the cycle: Weather","unique_id":"reflbo-bb94_in_cycle_weather","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ 'ON' if 'weather' in value_json.cycle_presets else 'OFF' }}","command_topic":"reflbo/reflbo-bb94/cmd/in_cycle/weather","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/switch/reflbo-bb94/in_cycle_focus/config
+{"name":"In the cycle: Focus clock","unique_id":"reflbo-bb94_in_cycle_focus","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ 'ON' if 'focus' in value_json.cycle_presets else 'OFF' }}","command_topic":"reflbo/reflbo-bb94/cmd/in_cycle/focus","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/switch/reflbo-bb94/in_cycle_rain/config
+{"name":"In the cycle: Rain radar","unique_id":"reflbo-bb94_in_cycle_rain","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ 'ON' if 'rain' in value_json.cycle_presets else 'OFF' }}","command_topic":"reflbo/reflbo-bb94/cmd/in_cycle/rain","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+
+homeassistant/switch/reflbo-bb94/in_cycle_flights/config
+{"name":"In the cycle: Flights","unique_id":"reflbo-bb94_in_cycle_flights","state_topic":"reflbo/reflbo-bb94/state","value_template":"{{ 'ON' if 'flights' in value_json.cycle_presets else 'OFF' }}","command_topic":"reflbo/reflbo-bb94/cmd/in_cycle/flights","entity_category":"config","qos":1,"device":{"identifiers":["reflbo-bb94"],"name":"reflbo-bb94","model":"ESP32-S3-RLCD-4.2","manufacturer":"Waveshare","sw_version":"0.1.0"}}
+

@@ -49,14 +49,18 @@
 #define TETHER_RECHECK_MS 1000
 #define RETRY_S           300  /* after a failed boot with no PC attached */
 #define SNAP_MAGIC        0x72666c62u /* "rflb" */
-#define SNAP_VERSION      17 /* 6: the weather, the air quality and the syncs' state; 7: the rain; 8: split presets;
+#define SNAP_VERSION      21 /* 6: the weather, the air quality and the syncs' state; 7: the rain; 8: split presets;
                                    9: 24 cells (M6c); 10: the solar state and the sync's two steps (M6d);
                                    11: the Developer API's plant (D37); 12: the presets' cycle windows (D41);
                                    13: the presets' titles (D42); 14: the last good sync and the presets'
                                    status_sync (D43); 15: the forecast's setup; 16: the presets apart (M7);
-                                   17: the PC step (M7) */
+                                   17: the PC step (M7); 18: MQTT's settings (M8); 19: the MQTT step and the
+                                   crossed-out cloud's scheduled failure (M8); 20: the solar state apart (M8);
+                                   21: the house's energy from MQTT (D40) */
 #define PRESETS_MAGIC     0x7266707au /* "rfpz": the presets' block */
-#define PRESETS_VERSION   1
+#define PRESETS_VERSION   2 /* 2: the MQTT keys (M8) */
+#define SOLAR_MAGIC       0x7266736fu /* "rfso": the solar state's block (M8) */
+#define SOLAR_VERSION     1
 #define PEEK_MS           60000 /* a button during the night shows the dashboard this long (spec §9.1) */
 #define NIGHT_RECHECK_S   60    /* a night sleep with a button held looks again this often (D16) */
 #define CRITICAL_RECHECK_S 600  /* the critical sleep checks again this often if KEY is held */
@@ -113,9 +117,19 @@ typedef struct {
     util_snapshot_hdr_t hdr;
     ui_presets_t presets;
 } app_presets_snapshot_t;
-_Static_assert(sizeof(app_presets_snapshot_t) <= 4608,
-               "the presets' block leaves RTC FAST memory 3.5 KB of heap at least (spec §6, M7)");
+_Static_assert(sizeof(app_presets_snapshot_t) <= 5376,
+               "the presets' block, with M8's MQTT keys, leaves RTC FAST memory room for the solar state's block and "
+               "about 1.7 KB of heap (spec §6, M8)");
 static RTC_FAST_ATTR app_presets_snapshot_t s_presets_snap;
+
+/* M6d's solar state, moved out of the snapshot so RTC slow memory holds M8's MQTT values (spec §6): the forecast and
+ * the house's day through deep sleep, in RTC FAST memory beside the presets. */
+typedef struct {
+    util_snapshot_hdr_t hdr;
+    app_solar_state_t solar;
+} app_solar_snapshot_t;
+_Static_assert(sizeof(app_solar_snapshot_t) <= 1280, "the solar state's block (spec §6, M8)");
+static RTC_FAST_ATTR app_solar_snapshot_t s_solar_snap;
 static QueueHandle_t s_queue;
 static time_t s_next_alarm; /* the RTC alarm: the next minute slot */
 static time_t s_wake_at;    /* the earliest wake: the alarm, or a cycle switch or seconds tick before it */
@@ -273,6 +287,7 @@ static void on_tick(bool force, bool rtc_edge)
 void app_clock_moved(int64_t delta_s)
 {
     sensors_shift_time(delta_s); /* the battery history keeps its spacing on the new clock */
+    app_mqtt_clock_moved(delta_s); /* and the MQTT values their age (a sync sets the clock after its session) */
     app_state()->sched_checked = time(NULL); /* entries the jump skipped don't run late */
     app_state()->cycle_at = 0; /* the next tick starts the cycle interval again, rather than switching at once */
     app_sync_schedule(); /* the next sync by the new clock */
@@ -285,42 +300,12 @@ static const char *preset_name(void)
     return p->presets[p->active].name;
 }
 
-/* Dashboard bindings (spec §5.6); the menu has its own while it is open. */
-static void handle_button(board_button_t button, gesture_t gesture)
+/* The dashboard's bindings (spec §5.6). */
+static void dashboard_button(board_button_t button, gesture_t gesture)
 {
-    power_hold_awake_ms(GRACE_MS);
-    if (app_ui_night()) { /* any press keeps the night's dashboard up, awake, as the peek lives in RAM */
-        s_peek_until_ms = app_uptime_ms() + PEEK_MS;
-        power_hold_awake_ms(PEEK_MS);
-    }
     const lang_t *lang = lang_get(app_settings()->language);
     char text[64];
-    if (button != BOARD_BUTTON_BOOT || gesture != GESTURE_SHORT) {
-        app_radar_loop_stop(); /* spec §11.2: KEY short still switches the preset */
-    }
-    if (app_menu_is_open()) {
-        bool held = gesture == GESTURE_LONG;
-        app_menu_key(button == BOARD_BUTTON_KEY ? (held ? UI_MENU_KEY_SELECT : UI_MENU_KEY_NEXT)
-                                                : (held ? UI_MENU_KEY_EXIT : UI_MENU_KEY_BACK));
-    } else if (app_config_active()) { /* spec §5.6 */
-        if (button == BOARD_BUTTON_KEY && gesture == GESTURE_SHORT) {
-            app_config_key();
-        } else if (button == BOARD_BUTTON_BOOT && gesture == GESTURE_LONG) {
-            app_config_exit();
-        }
-    } else if (app_state()->critical) {
-        app_ui_sample(time(NULL)); /* only a recovered battery leaves this screen (spec §8) */
-        app_ui_render();
-    } else if (app_ui_first_run()) { /* spec §5.5: KEY leads on to the dashboard or the menu */
-        if (button == BOARD_BUTTON_BOOT && gesture == GESTURE_LONG) {
-            app_config_enter();
-        } else if (button == BOARD_BUTTON_KEY && (gesture == GESTURE_SHORT || gesture == GESTURE_LONG)) {
-            app_ui_end_first_run();
-            if (gesture == GESTURE_LONG) {
-                app_menu_open();
-            }
-        }
-    } else if (button == BOARD_BUTTON_KEY && gesture == GESTURE_SHORT) {
+    if (button == BOARD_BUTTON_KEY && gesture == GESTURE_SHORT) {
         app_ui_select(ui_presets_next(app_presets(), app_state()->settings.sync_mode == SETTINGS_SYNC_ALWAYS), true);
         snprintf(text, sizeof(text), "%s: %s", lang_str(lang, LS_T_PRESET), preset_name());
         app_ui_toast(text);
@@ -349,6 +334,48 @@ static void handle_button(board_button_t button, gesture_t gesture)
         }
     } else if (button == BOARD_BUTTON_BOOT && gesture == GESTURE_LONG) {
         app_config_enter(); /* 3 s on the dashboard (spec §5.6) */
+    }
+}
+
+/* Button gestures: the menu's, config mode's and the special screens' bindings, or the dashboard's. */
+static void handle_button(board_button_t button, gesture_t gesture)
+{
+    power_hold_awake_ms(GRACE_MS);
+    if (app_ui_night()) { /* any press keeps the night's dashboard up, awake, as the peek lives in RAM */
+        s_peek_until_ms = app_uptime_ms() + PEEK_MS;
+        power_hold_awake_ms(PEEK_MS);
+    }
+    if (button != BOARD_BUTTON_BOOT || gesture != GESTURE_SHORT) {
+        app_radar_loop_stop(); /* spec §11.2: KEY short still switches the preset */
+    }
+    if (app_menu_is_open()) {
+        bool held = gesture == GESTURE_LONG;
+        app_menu_key(button == BOARD_BUTTON_KEY ? (held ? UI_MENU_KEY_SELECT : UI_MENU_KEY_NEXT)
+                                                : (held ? UI_MENU_KEY_EXIT : UI_MENU_KEY_BACK));
+    } else if (app_config_active()) { /* spec §5.6 */
+        if (button == BOARD_BUTTON_KEY && gesture == GESTURE_SHORT) {
+            app_config_key();
+        } else if (button == BOARD_BUTTON_BOOT && gesture == GESTURE_LONG) {
+            app_config_exit();
+        }
+    } else if (app_state()->critical) {
+        app_ui_sample(time(NULL)); /* only a recovered battery leaves this screen (spec §8) */
+        app_ui_render();
+    } else if (app_ui_first_run()) { /* spec §5.5: KEY leads on to the dashboard or the menu */
+        if (button == BOARD_BUTTON_BOOT && gesture == GESTURE_LONG) {
+            app_config_enter();
+        } else if (button == BOARD_BUTTON_KEY && (gesture == GESTURE_SHORT || gesture == GESTURE_LONG)) {
+            app_ui_end_first_run();
+            if (gesture == GESTURE_LONG) {
+                app_menu_open();
+            }
+        }
+    } else if (button == BOARD_BUTTON_KEY && gesture == GESTURE_SHORT && app_mqtt_banner()) {
+        app_mqtt_dismiss(); /* spec §12.7: that press does nothing else */
+        app_ui_render();
+    } else {
+        app_mqtt_key(button, gesture); /* spec §12.8: HA hears it too while MQTT is connected */
+        dashboard_button(button, gesture);
     }
     schedule_next();
 }
@@ -460,9 +487,12 @@ static bool prepare_deep_sleep(void)
     display_export(&s_snap.display);
     app_ui_export(&s_snap.ui);
     app_ui_export_presets(&s_presets_snap.presets);
+    app_solar_export(&s_solar_snap.solar);
     s_snap.next_alarm = s_next_alarm;
+    app_mqtt_seal();
     util_snapshot_seal(&s_snap, sizeof(s_snap), SNAP_MAGIC, SNAP_VERSION);
     util_snapshot_seal(&s_presets_snap, sizeof(s_presets_snap), PRESETS_MAGIC, PRESETS_VERSION);
+    util_snapshot_seal(&s_solar_snap, sizeof(s_solar_snap), SOLAR_MAGIC, SOLAR_VERSION);
     esp_err_t err = display_prepare_deep_sleep();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "panel pins: %s; light sleep this time", esp_err_to_name(err));
@@ -603,10 +633,12 @@ static esp_err_t boot(void)
     }
     ESP_RETURN_ON_ERROR(err, TAG, "power");
     bool warm = wake != POWER_WAKE_COLD && util_snapshot_valid(&s_snap, sizeof(s_snap), SNAP_MAGIC, SNAP_VERSION) &&
-                util_snapshot_valid(&s_presets_snap, sizeof(s_presets_snap), PRESETS_MAGIC, PRESETS_VERSION);
+                util_snapshot_valid(&s_presets_snap, sizeof(s_presets_snap), PRESETS_MAGIC, PRESETS_VERSION) &&
+                util_snapshot_valid(&s_solar_snap, sizeof(s_solar_snap), SOLAR_MAGIC, SOLAR_VERSION);
     if (warm) {
         app_ui_import(&s_snap.ui); /* routine wakes skip storage: everything is in RTC RAM */
         app_ui_import_presets(&s_presets_snap.presets);
+        app_solar_import(&s_solar_snap.solar);
         s_next_alarm = s_snap.next_alarm;
     } else {
         app_ui_defaults();
@@ -618,6 +650,7 @@ static esp_err_t boot(void)
     if (s_alive) { /* a cold boot came alive before its presets loaded: their charts' history now */
         app_pc_presets_changed();
     }
+    app_mqtt_boot(warm); /* the MQTT fields' values and the message (spec §12.5) */
 
     ESP_RETURN_ON_ERROR(board_init(wake == POWER_WAKE_COLD), TAG, "board");
     ESP_RETURN_ON_ERROR(pcf85063_init(board_i2c()), TAG, "RTC");
@@ -732,6 +765,7 @@ static void app_task(void *arg)
             }
             app_config_tick();
             app_sync_wifi_check();
+            app_mqtt_tick();
             app_ui_toast_expire();
             app_radar_loop_tick();
             app_pc_tick(); /* M7: a session's silence */
@@ -775,7 +809,7 @@ static void app_task(void *arg)
             const int64_t deadlines[] = { app_menu_deadline_ms(), app_ui_toast_until_ms(),
                                           app_ui_night() ? s_peek_until_ms : 0, app_config_redraw_ms(),
                                           s_ota_pending ? OTA_VERIFY_MS : 0, app_radar_loop_deadline_ms(),
-                                          app_pc_deadline_ms() };
+                                          app_pc_deadline_ms(), app_mqtt_deadline_ms() };
             for (size_t i = 0; i < sizeof(deadlines) / sizeof(deadlines[0]); i++) {
                 if (deadlines[i] != 0 && deadlines[i] - mono < wait_ms) {
                     wait_ms = deadlines[i] - mono;

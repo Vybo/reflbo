@@ -7,6 +7,8 @@
 #include "ui_internal.h"
 
 #define PLACEHOLDER "\xE2\x80\x94" /* em dash */
+#define ELLIPSIS "\xE2\x80\xA6"
+#define FIT_LEN (sizeof(((ui_value_t *)0)->text) + 4) /* a value's text as drawn: the message, cut with an ellipsis */
 #define ARROW_UP "\xE2\x86\x91"
 #define ARROW_DOWN "\xE2\x86\x93"
 #define PI 3.14159265358979323846
@@ -77,6 +79,9 @@ static const gfx_bitmap_t *field_icon(const ui_value_t *v, int size)
         break;
     case UI_FIELD_DATE_HOLIDAY:
         s16 = &gfx_icon_celebration_16, s24 = &gfx_icon_celebration_24, s48 = &gfx_icon_celebration_48;
+        break;
+    case UI_FIELD_HA_MESSAGE:
+        s16 = &gfx_icon_message_16, s24 = &gfx_icon_message_24, s48 = &gfx_icon_message_48;
         break;
     case UI_FIELD_WX_NOW:
     case UI_FIELD_WX_TODAY:
@@ -245,7 +250,7 @@ void ui_split_two_lines(const gfx_font_t *font, const char *text, int max_w, cha
         gfx_text_ellipsize(font, text, max_w, line1, size);
         return;
     }
-    char first[96];
+    char first[128]; /* the message's 96 bytes too */
     snprintf(first, sizeof(first), "%s", text ? text : "");
     for (char *space = strrchr(first, ' '); space != NULL; space = strrchr(first, ' ')) {
         *space = '\0';
@@ -325,10 +330,33 @@ static void draw_min_max_mark(gfx_fb_t *fb, const ui_value_t *v, int x, int y)
     }
 }
 
-/* The small visual that stands for the field: an icon, a battery (its bolt while it charges, with `bolt`), or the
- * Moon. Returns its width. */
-static int draw_symbol(gfx_fb_t *fb, const ui_value_t *v, int x, int y, int size, bool bolt)
+/* An MQTT field has no icon (spec §12.5): its label stands where the icon would, in the small face, cut to max_w;
+ * none where not even its first character fits before the ellipsis. Its width, 0 for none. */
+static int label_symbol(const ui_value_t *v, int max_w, char *out, size_t size)
 {
+    out[0] = '\0';
+    if (!ui_field_is_mqtt(v->field) || v->label == NULL) {
+        return 0;
+    }
+    int w = gfx_text_ellipsize(&gfx_font_sans_12, v->label, max_w, out, size);
+    if (w > max_w || strcmp(out, ELLIPSIS) == 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return w;
+}
+
+/* The small visual that stands for the field: an icon, a battery (its bolt while it charges, with `bolt`), the
+ * Moon, or an MQTT field's label, up to `max_w` wide. Returns its width. */
+static int draw_symbol(gfx_fb_t *fb, const ui_value_t *v, int x, int y, int size, bool bolt, int max_w)
+{
+    if (ui_field_is_mqtt(v->field)) { /* its ink centred on the icon's box */
+        char label[48];
+        int w = label_symbol(v, max_w, label, sizeof(label));
+        const gfx_font_t *f = &gfx_font_sans_12;
+        gfx_text(fb, f, x, y + (size + ink_above(f, label) - ink_below(f, label)) / 2, label, GFX_BLACK);
+        return w;
+    }
     if (v->kind == UI_FK_BATTERY) {
         int w = size * 3 / 2, h = size * 3 / 4;
         ui_draw_battery(fb, x, y + (size - h) / 2, w, h, v->state == UI_VALUE_MISSING ? -1 : v->percent);
@@ -357,8 +385,12 @@ static int draw_symbol(gfx_fb_t *fb, const ui_value_t *v, int x, int y, int size
 }
 
 /* The width draw_symbol() takes at `size` px. */
-static int symbol_width(const ui_value_t *v, int size, bool bolt)
+static int symbol_width(const ui_value_t *v, int size, bool bolt, int max_w)
 {
+    if (ui_field_is_mqtt(v->field)) {
+        char label[48];
+        return label_symbol(v, max_w, label, sizeof(label));
+    }
     if (v->kind == UI_FK_BATTERY) {
         return size * 3 / 2 + (bolt && v->battery == DS_BAT_CHARGING ? 18 : 0);
     }
@@ -401,7 +433,8 @@ static void draw_small_beside(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
     const ui_fonts_t *f = &k_fonts[UI_SIZE_S];
     int pad = r.w < 150 ? 6 : 14, gap = r.w < 150 ? 6 : 10;
     int sym_y = r.y + (r.h - f->icon) / 2;
-    char fit[48];
+    int label_w = r.w * 2 / 5; /* an MQTT field's label: up to two fifths of the cell */
+    char fit[FIT_LEN];
     if (!numeric(v)) {
         const gfx_font_t *vf = v->state == UI_VALUE_MISSING ? f->value : f->text;
         const char *forms[3] = { display_text(v, UI_SIZE_S), "", "" };
@@ -415,12 +448,12 @@ static void draw_small_beside(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
         shown.trend = 0;
         int baseline = r.y + (r.h + digit_height(vf)) / 2;
         for (int with = 1; with >= 0; with--) {
-            int x = with ? r.x + pad + symbol_width(v, f->icon, true) + gap : r.x + 6;
+            int x = with ? r.x + pad + symbol_width(v, f->icon, true, label_w) + gap : r.x + 6;
             for (int k = 0; k < 3; k++) {
                 int w = gfx_text_width(vf, forms[k]);
                 if (forms[k][0] && w <= r.x + r.w - 6 - x) {
                     if (with) {
-                        draw_symbol(fb, v, r.x + pad, sym_y, f->icon, true);
+                        draw_symbol(fb, v, r.x + pad, sym_y, f->icon, true, label_w);
                     }
                     draw_group(fb, f, vf, &shown, forms[k], with ? x : r.x + (r.w - w) / 2, baseline);
                     return;
@@ -430,7 +463,7 @@ static void draw_small_beside(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
                 break; /* the disc is the phase */
             }
         }
-        int x = r.x + pad + draw_symbol(fb, v, r.x + pad, sym_y, f->icon, true) + gap;
+        int x = r.x + pad + draw_symbol(fb, v, r.x + pad, sym_y, f->icon, true, label_w) + gap;
         gfx_text_ellipsize(vf, forms[0], r.x + r.w - 6 - x, fit, sizeof(fit));
         draw_group(fb, f, vf, &shown, fit, x, baseline);
         return;
@@ -451,7 +484,7 @@ static void draw_small_beside(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
         if (!k_tries[i].unit) {
             shown.unit[0] = '\0';
         }
-        int x = r.x + pad + (k_tries[i].sym ? symbol_width(v, f->icon, k_tries[i].bolt) : 0) + gap;
+        int x = r.x + pad + (k_tries[i].sym ? symbol_width(v, f->icon, k_tries[i].bolt, label_w) : 0) + gap;
         int max_w = k_tries[i].sym ? r.x + r.w - 6 - x : r.w - 12;
         const char *value = v->text;
         const gfx_font_t *vf = fit_number(f, k_fit_s, 3, &shown, &value, max_w, 0, 0, fit, sizeof(fit));
@@ -459,7 +492,7 @@ static void draw_small_beside(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
             continue; /* cut: give up something else first */
         }
         if (k_tries[i].sym) {
-            draw_symbol(fb, v, r.x + pad, sym_y, f->icon, k_tries[i].bolt);
+            draw_symbol(fb, v, r.x + pad, sym_y, f->icon, k_tries[i].bolt, label_w);
         } else {
             x = r.x + (r.w - group_width(f, vf, &shown, value)) / 2;
         }
@@ -478,14 +511,16 @@ static void draw_small(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
         shown.unit[0] = '\0';
         shown.trend = 0;
     }
-    char fit[48];
+    char fit[FIT_LEN];
     /* a name on two lines ends 84 px down: it stacks from 86 px, its tails 2 px clear */
     bool two_lines = !numeric(v) && v->kind != UI_FK_MOON && gfx_text_width(vf, value) > r.w - 8;
     if (r.w < 150 && r.h >= (two_lines ? 86 : 80)) { /* narrow and tall: symbol above, value below, the arrow beside */
         int sym_size = v->kind == UI_FK_MOON ? 28 : f->icon;
-        int sym_w = v->kind == UI_FK_BATTERY ? sym_size * 3 / 2 : sym_size;
+        int sym_w = v->kind == UI_FK_BATTERY        ? sym_size * 3 / 2
+                    : ui_field_is_mqtt(v->field) ? symbol_width(v, sym_size, true, r.w - 8)
+                                                 : sym_size;
         int sym_x = r.x + (r.w - sym_w) / 2;
-        draw_symbol(fb, v, sym_x, r.y + 12, sym_size, true);
+        draw_symbol(fb, v, sym_x, r.y + 12, sym_size, true, r.w - 8);
         if (shown.trend) {
             gfx_text(fb, &gfx_font_sans_bold_16, sym_x + sym_w + 4, r.y + 12 + sym_size - 4,
                      shown.trend > 0 ? ARROW_UP : ARROW_DOWN, GFX_BLACK);
@@ -642,9 +677,10 @@ static void bolt_ink(int *x0, int *w)
     *x0 = lo, *w = hi - lo + 1;
 }
 
-/* The symbol's size at `sym` px, its marks included: the battery's outline and bolt, the Moon, or the field's icon
- * and its arrow; 0 × 0 for a time and for a field without one. */
-static void tiny_symbol_size(const ui_value_t *v, int sym, int *w, int *h)
+/* The symbol's size at `sym` px, its marks included: the battery's outline and bolt, the Moon, the field's icon and
+ * its arrow, or an MQTT field's label up to `max_w` wide (its ink's height); 0 × 0 for a time and for a field
+ * without one. */
+static void tiny_symbol_size(const ui_value_t *v, int sym, int max_w, int *w, int *h)
 {
     *w = *h = 0;
     if (v->kind == UI_FK_BATTERY) {
@@ -654,6 +690,10 @@ static void tiny_symbol_size(const ui_value_t *v, int sym, int *w, int *h)
         *h = tiny_bolt(v) && *h < 16 ? 16 : *h;
     } else if (v->kind == UI_FK_MOON) {
         *w = *h = sym;
+    } else if (ui_field_is_mqtt(v->field)) {
+        char label[48];
+        *w = label_symbol(v, max_w, label, sizeof(label));
+        *h = *w > 0 ? ink_above(&gfx_font_sans_12, label) + ink_below(&gfx_font_sans_12, label) : 0;
     } else if (v->kind != UI_FK_TIME) {
         const gfx_bitmap_t *icon = field_icon(v, sym);
         if (icon != NULL) {
@@ -664,7 +704,7 @@ static void tiny_symbol_size(const ui_value_t *v, int sym, int *w, int *h)
 }
 
 /* The symbol with its top left at (x, y), `h` px tall as tiny_symbol_size() gave it. */
-static void draw_tiny_symbol(gfx_fb_t *fb, const ui_value_t *v, int x, int y, int sym, int h)
+static void draw_tiny_symbol(gfx_fb_t *fb, const ui_value_t *v, int x, int y, int sym, int h, int max_w)
 {
     int cy = y + h / 2;
     if (v->kind == UI_FK_BATTERY) {
@@ -681,6 +721,10 @@ static void draw_tiny_symbol(gfx_fb_t *fb, const ui_value_t *v, int x, int y, in
         } else {
             ui_draw_moon(fb, x + sym / 2, cy, sym / 2 - 1, v->moon.age);
         }
+    } else if (ui_field_is_mqtt(v->field)) {
+        char label[48];
+        label_symbol(v, max_w, label, sizeof(label));
+        gfx_text(fb, &gfx_font_sans_12, x, y + ink_above(&gfx_font_sans_12, label), label, GFX_BLACK);
     } else if (v->kind != UI_FK_TIME) {
         const gfx_bitmap_t *icon = field_icon(v, sym);
         if (icon != NULL) {
@@ -700,10 +744,11 @@ static void draw_tiny_symbol(gfx_fb_t *fb, const ui_value_t *v, int x, int y, in
 static void draw_tiny_line(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
 {
     int sym = r.h >= 34 ? 24 : 16;
+    int label_w = r.w * 2 / 5; /* an MQTT field's label: up to two fifths of the cell */
     int sym_w, sym_h;
-    tiny_symbol_size(v, sym, &sym_w, &sym_h);
+    tiny_symbol_size(v, sym, label_w, &sym_w, &sym_h);
     int cy = r.y + r.h / 2, top = cy - sym_h / 2;
-    char fit[48];
+    char fit[FIT_LEN];
     if (numeric(v)) {
         for (int with = sym_w > 0; with >= 0; with--) {
             bool centre = v->kind == UI_FK_TIME || (sym_w > 0 && !with); /* alone, or its symbol given up */
@@ -716,7 +761,7 @@ static void draw_tiny_line(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
                 continue; /* cut beside the symbol: the value alone */
             }
             if (with) {
-                draw_tiny_symbol(fb, v, r.x + 3, top, sym, sym_h);
+                draw_tiny_symbol(fb, v, r.x + 3, top, sym, sym_h, label_w);
             }
             int w = group_width(&uf, vf, &shown, value);
             draw_group(fb, &uf, vf, &shown, value, centre ? r.x + (r.w - w) / 2 : x, cy + digit_height(vf) / 2);
@@ -724,7 +769,7 @@ static void draw_tiny_line(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
         }
     }
     if (v->kind == UI_FK_MOON && v->state != UI_VALUE_MISSING) {
-        draw_tiny_symbol(fb, v, r.x + 3, top, sym, sym_h);
+        draw_tiny_symbol(fb, v, r.x + 3, top, sym, sym_h, label_w);
         int x = r.x + 3 + sym_w + 4, max_w = r.x + r.w - 4 - x;
         const char *forms[3] = { v->text, v->short_text, v->extra };
         for (int k = r.w >= 120 ? 0 : 1; k < 3; k++) {
@@ -749,7 +794,7 @@ static void draw_tiny_line(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
         }
         const gfx_font_t *tf = fit_tiny_text(t, max_w, r.h, fit, sizeof(fit));
         if (with) {
-            draw_tiny_symbol(fb, v, r.x + 3, top, sym, sym_h);
+            draw_tiny_symbol(fb, v, r.x + 3, top, sym, sym_h, label_w);
         }
         gfx_text(fb, tf, x, r.y + (r.h + ink_above(tf, fit) - ink_below(tf, fit)) / 2, fit, GFX_BLACK);
         return;
@@ -762,7 +807,7 @@ static void draw_tiny_stacked(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
 {
     int sym = r.h >= 60 ? 24 : 16;
     int cx = r.x + r.w / 2;
-    char fit[48];
+    char fit[FIT_LEN];
     if (v->kind == UI_FK_DATE && v->state != UI_VALUE_MISSING) { /* "Fri" over "25", "Pá" over "25." */
         char wd[16];
         snprintf(wd, sizeof(wd), "%s", v->short_text);
@@ -788,10 +833,10 @@ static void draw_tiny_stacked(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
         return;
     }
     int sym_w, sym_h;
-    tiny_symbol_size(v, sym, &sym_w, &sym_h);
+    tiny_symbol_size(v, sym, r.w - 4, &sym_w, &sym_h);
     if (sym == 24 && sym_w > r.w - 4) { /* a charging battery's bolt beside the 24 px outline: the 16 px one */
         sym = 16;
-        tiny_symbol_size(v, sym, &sym_w, &sym_h);
+        tiny_symbol_size(v, sym, r.w - 4, &sym_w, &sym_h);
     }
     int gap = sym_h ? 4 : 0;
     int room = r.h - 4 - sym_h - gap;
@@ -819,7 +864,7 @@ static void draw_tiny_stacked(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
     }
     int block = sym_h + gap + value_h + (below ? unit_h : 0);
     int top = r.y + (r.h - block) / 2;
-    draw_tiny_symbol(fb, v, cx - sym_w / 2, top, sym, sym_h);
+    draw_tiny_symbol(fb, v, cx - sym_w / 2, top, sym, sym_h, r.w - 4);
     int y = top + sym_h + gap;
     if (numeric(v)) {
         int baseline = y + digit_height(vf);
@@ -843,6 +888,59 @@ static void draw_tiny(gfx_fb_t *fb, gfx_rect_t r, const ui_value_t *v)
     }
 }
 
+#define WRAP_LINES 8
+
+/* How much of `p` its next line takes: the longest run of whole words that fits `max_w`, a word wider than a
+ * line alone, or the rest on the last line. */
+static size_t wrap_take(const gfx_font_t *f, const char *p, int max_w, bool last, char *part, size_t part_size)
+{
+    if (last || gfx_text_width(f, p) <= max_w) {
+        return strlen(p);
+    }
+    size_t fit = 0;
+    for (size_t i = 1; p[i - 1] != '\0'; i++) {
+        if (p[i] == ' ' || p[i] == '\0') {
+            snprintf(part, part_size, "%.*s", (int)i, p);
+            if (gfx_text_width(f, part) > max_w) {
+                break;
+            }
+            fit = i;
+        }
+    }
+    return fit > 0 ? fit : strcspn(p, " ");
+}
+
+/* A text wider than the body over as many lines as its height holds, broken at spaces, centred; the last
+ * line takes the rest, cut with an ellipsis, as does a word wider than a line. Two passes, counting the lines
+ * and then drawing them, so no line is kept: the app task's stack is small. */
+static void draw_wrapped(gfx_fb_t *fb, const gfx_font_t *f, gfx_rect_t body, const char *text)
+{
+    int max_w = body.w - 12, max_lines = (body.h - 4) / f->line_height;
+    max_lines = max_lines < 1 ? 1 : max_lines > WRAP_LINES ? WRAP_LINES : max_lines;
+    char part[HA_MESSAGE_LEN], line[HA_MESSAGE_LEN + 4];
+    int top = body.y;
+    for (int pass = 0; pass < 2; pass++) {
+        const char *p = text;
+        int n = 0;
+        while (*p != '\0' && n < max_lines) {
+            while (*p == ' ') {
+                p++;
+            }
+            size_t take = wrap_take(f, p, max_w, n == max_lines - 1, part, sizeof(part));
+            if (pass == 1) {
+                snprintf(part, sizeof(part), "%.*s", (int)take, p);
+                gfx_text_ellipsize(f, part, max_w, line, sizeof(line));
+                gfx_text_in_rect(fb, f, (gfx_rect_t){ body.x, (int16_t)(top + n * f->line_height), body.w,
+                                                      (int16_t)f->line_height },
+                                 GFX_ALIGN_CENTER, line, GFX_BLACK);
+            }
+            p += take;
+            n++;
+        }
+        top = body.y + (body.h - n * f->line_height) / 2;
+    }
+}
+
 static void draw_labelled(gfx_fb_t *fb, gfx_rect_t r, ui_size_t size, const ui_value_t *v)
 {
     const ui_fonts_t *f = &k_fonts[size];
@@ -860,7 +958,7 @@ static void draw_labelled(gfx_fb_t *fb, gfx_rect_t r, ui_size_t size, const ui_v
         top += f->label->line_height;
     }
     gfx_rect_t body = { r.x, (int16_t)top, r.w, (int16_t)(r.y + r.h - top) };
-    char fit[48];
+    char fit[FIT_LEN];
     const char *value = display_text(v, size);
 
     if (v->kind == UI_FK_MOON && v->state != UI_VALUE_MISSING) { /* disc, then the phase name */
@@ -880,6 +978,10 @@ static void draw_labelled(gfx_fb_t *fb, gfx_rect_t r, ui_size_t size, const ui_v
             if (gfx_text_width(tf, value) > body.w - 12) {
                 value = v->extra; /* the medium form: "Fri 25 Sep" */
             }
+        }
+        if (v->kind == UI_FK_TEXT && v->state != UI_VALUE_MISSING && gfx_text_width(tf, value) > body.w - 12) {
+            draw_wrapped(fb, tf, body, value); /* a message, or an MQTT text (M8) */
+            return;
         }
         gfx_text_ellipsize(tf, value, body.w - 12, fit, sizeof(fit));
         gfx_text_in_rect(fb, tf, body, GFX_ALIGN_CENTER, fit, GFX_BLACK);

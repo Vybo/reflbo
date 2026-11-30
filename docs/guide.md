@@ -22,6 +22,7 @@ The images are the firmware's own output. The panel images are the host build's 
 - [Solar and the house's energy](#solar-and-the-houses-energy)
 - [Your PC's sensors](#your-pcs-sensors)
 - [Charts, bars, rings and gauges](#charts-bars-rings-and-gauges)
+- [Home Assistant and MQTT](#home-assistant-and-mqtt)
 - [The menu](#the-menu)
 - [Wi-Fi and the web configurator](#wi-fi-and-the-web-configurator)
 - [Syncing](#syncing)
@@ -292,6 +293,37 @@ Any number on the device can show as more than its value: in the preset editor, 
 
 <p><img src="images/web/presets-show.png" width="260" alt="The preset editor: the PC preset's c1 showing CPU load as a History chart, its minimum and maximum left to the reading's own 0 and 100, a span of 60 s and Numbers over the chart ticked"> <img src="images/panel/chart-spans.png" width="400" alt="History charts of 10 s, 60 s, 1 h and 24 h"></p>
 
+## Home Assistant and MQTT
+
+The device can join your [Home Assistant](https://www.home-assistant.io) through an MQTT broker, such as HA's Mosquitto add-on. Home Assistant then finds it by itself (MQTT discovery) and gets:
+
+- its **sensors**: temperature, humidity, battery and charging; Wi-Fi signal, battery voltage and the last sync as diagnostics;
+- the **sync's status**: Sync problem (on when any step of the last sync failed), Sync error (which steps and why), Last successful sync and Next sync;
+- its **preset** as a select you can change, and **Sync now** and **Next preset** as buttons;
+- a **Message** entity: text you send shows as a banner at the bottom of the dashboard until you press KEY, and as the `ha.message` field;
+- **device triggers** for KEY and BOOT, short, double and long, for your automations.
+- its **settings**, under the device's Configuration: Auto-cycle and its interval, Sync mode and the interval mode's minutes, Quiet hours, the Schedule (with its night sleep), how often the display updates, and a switch for each preset, "In the cycle", to put it in or take it out of the auto-cycle. Layouts stay on the web page.
+
+And the other way round, values from Home Assistant or any device that publishes over MQTT show on the device as fields, `mqtt.<key>`, in any layout: a number as numbers draw, a text or a state in words ("Closed"), a time as the clock shows times ("Sat 06:48").
+
+<p><img src="images/panel/mqtt-grid.png" width="400" alt="The Indoor grid with MQTT fields: Outside 21.5 °C, CO2 612 ppm, Front door Closed, Power 1 kW marked 3 h old, Washer without a value yet, and an empty cell whose key has no mapping"> <img src="images/panel/mqtt-message.png" width="400" alt="The Home dashboard with Home Assistant's message as a black banner along the bottom: Washing machine done. The dryer is free"></p>
+
+**Setting it up:**
+
+1. In Home Assistant, add a login for the device to your broker (for Mosquitto: a Home Assistant user, or a login in the add-on's settings), and make sure the MQTT integration has discovery on.
+2. On the device's web page, open **MQTT**: turn it on, enter the broker's address and port (1883), the login, and leave discovery on under `homeassistant`. Save, then **Test connection**: the device must be on your network.
+3. The device appears in Home Assistant under Settings ▸ Devices after its next sync.
+
+**A device that sleeps.** The device talks to the broker once a sync, then turns Wi-Fi off. So a preset you choose in HA, a button you press or a message you send arrives at the next sync, and the values it shows are the ones the broker kept: publishers must **retain** their messages (Zigbee2MQTT: `retain: true` for each device), or go through HA's MQTT statestream. In sync mode Always on the device stays connected: commands, values and key presses are live. A setting you change in HA reaches the device the same way, at the next sync, and HA shows the device's own value once it has taken it. Setting Sync mode to Always on from HA keeps Wi-Fi up, a mode meant for USB power; turning it off from HA ends a PC session, as turning it off on the device does. A preset whose cycle window is closed stays out of the auto-cycle even with its switch on. Its sensors in HA expire after twice the sync interval and 10 minutes, so a device that stopped syncing shows as unavailable rather than with old values.
+
+**Fields from MQTT.** On the MQTT page, under **Fields**, each mapping has a key (`outdoor`, used as `mqtt.outdoor` in presets), the topic, optionally a path into a JSON payload (`temperature`), a label and unit, its kind (number, text or time), the decimals, how long a value stays fresh, and for a text the words its states show as (`on` → Open). HA's `unknown` and `unavailable` show as no value. Then pick `mqtt.<key>` for a slot in the preset editor, where the MQTT fields have a group of their own. A number can show as a chart, bar, ring or gauge too (see below); a chart takes a point each time a value arrives.
+
+**When it fails.** A session that fails (no broker, a wrong login) doesn't fail the sync: it shows in Info ▸ MQTT, on the Sync page, and as a crossed-out MQTT mark in the status bar until a session works. The house's energy can come from MQTT too: on the Solar page choose MQTT as its source, then pick a number field from the MQTT page for each of its values (solar, grid, home, battery and its charge, today's counters) and say which way the grid's and the battery's signs go.
+
+<p><img src="images/panel/mqtt-failed.png" width="400" alt="The status bar in sync mode Always on with the Wi-Fi mark and the crossed-out MQTT mark after a failed session"></p>
+
+`mqtt status` on the console shows the settings (never the password), the connection, the last session and every mapped value. The device's own topics are `reflbo/reflbo-XXXX/…`.
+
 ## The menu
 
 Hold KEY to open the menu. KEY moves to the next item and, held, opens it; BOOT goes back. A value is changed with KEY (+) and BOOT (−), then saved by holding KEY.
@@ -396,7 +428,6 @@ tools/idf.sh exec python tools/devlog.py --cmd "field set env.temp -5.5" --cmd "
 
 ## Coming next
 
-- **MQTT and Home Assistant (M8, designed).** The device's sensors and state in Home Assistant through MQTT discovery; its preset as a select; Sync now and Next preset as buttons; key presses as device triggers; a message from Home Assistant as a banner; and values from Home Assistant or other devices as fields on the dashboard.
 - **Audio (M9, planned).** Alarms that ring from sleep, with snooze; internet radio.
 - **microSD (M10, planned).** Uses to be agreed, such as history and graphs, sounds and station lists, or a detailed map.
 

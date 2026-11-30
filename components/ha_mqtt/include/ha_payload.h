@@ -16,7 +16,7 @@
 #define HA_PAYLOAD_MAX 3072 /* the largest payload it builds: the select's config, 16 names of control characters */
 #define HA_TEXT_LEN 48     /* a text value, up to 47 bytes */
 #define HA_MESSAGE_LEN 97  /* the message, up to 96 bytes (spec §12.7) */
-#define HA_STATE_MAX 768   /* the state's JSON at its largest, about 570 bytes (test_the_largest_state_fits) */
+#define HA_STATE_MAX 1280  /* the state's JSON at its largest, 998 bytes with D47's 16 presets (test_the_largest_state_fits) */
 
 /* "reflbo/<id>/<leaf>": the state, the action, the commands. */
 void ha_topic(char *out, size_t size, const char *id, const char *leaf);
@@ -27,12 +27,41 @@ typedef enum {
     HA_CMD_NEXT,    /* cmd/next: PRESS */
     HA_CMD_SYNC,    /* cmd/sync: PRESS */
     HA_CMD_MESSAGE, /* cmd/message: the text; "" clears it */
+    /* D47: the settings HA changes (spec §12.4) */
+    HA_CMD_CYCLE,         /* cmd/cycle: ON or OFF */
+    HA_CMD_CYCLE_S,       /* cmd/cycle_s: seconds */
+    HA_CMD_SYNC_MODE,     /* cmd/sync_mode: an option of ha_sync_modes */
+    HA_CMD_SYNC_INTERVAL, /* cmd/sync_interval: minutes */
+    HA_CMD_QUIET,         /* cmd/quiet: ON or OFF */
+    HA_CMD_SCHEDULE,      /* cmd/schedule: ON or OFF */
+    HA_CMD_DISPLAY_MIN,   /* cmd/display_min: minutes */
+    HA_CMD_IN_CYCLE,      /* cmd/in_cycle/<preset id>: ON or OFF */
 } ha_cmd_t;
+
+#define HA_PRESETS_MAX 16    /* the presets HA sees: UI_PRESET_MAX */
+#define HA_PRESET_ID_LEN 16  /* a preset's id, with its terminator: UI_PRESET_ID_LEN */
+#define HA_CYCLE_MIN_S 10    /* D47's ranges, the page's (spec §5.4, §9.3, §5.1) */
+#define HA_CYCLE_MAX_S 3600
+#define HA_SYNC_INTERVAL_MIN 15
+#define HA_SYNC_INTERVAL_MAX 1440
+#define HA_DISPLAY_MIN 1
+#define HA_DISPLAY_MAX 15
+#define HA_SYNC_MODES 4
+extern const char *const ha_sync_modes[HA_SYNC_MODES]; /* sync.mode's names, in settings_sync_mode_t's order */
 
 /* The command reflbo/<id>/cmd/<name> carries (its first `len` bytes; esp-mqtt's aren't terminated). */
 ha_cmd_t ha_cmd_parse(const char *id, const char *topic, size_t len);
+/* cmd/in_cycle/<preset id>'s id into `out`: 1 to 15 bytes without a '/'. False for any other topic. */
+bool ha_cmd_preset_id(const char *id, const char *topic, size_t len, char *out, size_t size);
 /* A button's payload, as discovery sets it: "PRESS". */
 bool ha_cmd_press(const char *payload, size_t len);
+/* D47: a switch's "ON" or "OFF"; false for anything else. */
+bool ha_cmd_switch(const char *payload, size_t len, bool *on);
+/* D47: a number entity's value, "60" or "60.0", rounded half away from zero and clamped to [min, max]; false for one
+ * that isn't a plain decimal number. */
+bool ha_cmd_number(const char *payload, size_t len, int min, int max, int *out);
+/* D47: an option's index by its exact name; -1 for none. */
+int ha_cmd_option(const char *payload, size_t len, const char *const options[], int count);
 /* The message's text: control characters as spaces, cut at a character to 96 bytes. */
 void ha_message_text(const char *payload, size_t len, char *out, size_t size);
 
@@ -80,6 +109,15 @@ typedef struct {
     const char *sync_error; /* the failed steps and why; NULL or "" says "none" */
     uint32_t last_ok_sync;  /* UTC of the last sync that didn't fail; 0 for none */
     uint32_t next_sync;     /* UTC of the next planned one; 0 for none (manual mode) */
+    bool has_settings;      /* D47: the settings HA changes, below; left out of the JSON without them */
+    bool cycle;             /* auto-cycle on */
+    uint16_t cycle_s;
+    const char *const *cycle_presets; /* the ids of the presets in the auto-cycle */
+    int cycle_count;
+    const char *sync_mode; /* an option of ha_sync_modes */
+    uint16_t sync_interval_min;
+    bool quiet, schedule;
+    uint8_t display_min;
     const char *fw;
     uint32_t uptime_s;
 } ha_state_t;
@@ -96,21 +134,27 @@ bool ha_sync_error(const char *const names[], const char *const details[], const
 uint32_t ha_expire_after_s(uint32_t expected_s);
 
 /* Discovery (spec §12.3): the sensors, the sync's problem (D41), the preset's select, two buttons, the message's
- * notify entity and six device triggers, under one device. */
+ * notify entity, six device triggers, the settings (D47) and a switch for each preset's place in the cycle, under one
+ * device. */
 typedef struct {
     const char *id;     /* "reflbo-bb94": the device, its client id and its topics' node */
     const char *prefix; /* "homeassistant" */
     const char *fw;
     uint32_t expire_after_s; /* the sensors'; 0 leaves it out (manual mode) */
     const char *const *presets; /* the select's options: the presets' names */
+    const char *const *preset_ids; /* D47: their ids, for their switches; NULL: none */
     int preset_count;
     const char *broker; /* "host:port": in no config, but in the hash, as another broker hasn't seen them */
 } ha_disc_t;
 
-#define HA_DISC_COUNT 21
-/* Config `i` of HA_DISC_COUNT: its topic and its payload, retained. False past the last, or if one
- * doesn't fit. */
+#define HA_DISC_FIXED 28 /* the configs every device has; a preset's switch follows each (D47) */
+#define HA_DISC_MAX (HA_DISC_FIXED + HA_PRESETS_MAX)
+/* How many configs `d` makes: HA_DISC_FIXED and one a preset. */
+int ha_disc_count(const ha_disc_t *d);
+/* Config `i` of ha_disc_count(): its topic and its payload, retained. False past the last, or if one doesn't fit. */
 bool ha_disc_message(const ha_disc_t *d, int i, char *topic, size_t topic_size, char *payload,
                      size_t payload_size);
 /* CRC-32 of the broker and every config's topic and payload: what NVS sys/mqtt_disc keeps once they went out. */
 uint32_t ha_disc_hash(const ha_disc_t *d);
+/* D47: the config topic of preset `preset_id`'s switch, where an empty retained message removes it from HA. */
+bool ha_disc_cycle_topic(const ha_disc_t *d, const char *preset_id, char *topic, size_t size);

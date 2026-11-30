@@ -39,6 +39,14 @@ static void test_commands_come_by_their_topic(void)
         { "reflbo/reflbo-bb94/cmd/reboot", HA_CMD_NONE },   { "reflbo/reflbo-aaaa/cmd/next", HA_CMD_NONE },
         { "reflbo/reflbo-bb94/cmd/next/x", HA_CMD_NONE },   { "zigbee2mqtt/x", HA_CMD_NONE },
         { "reflbo/reflbo-bb94/cmd/", HA_CMD_NONE },
+        /* D47: the settings */
+        { "reflbo/reflbo-bb94/cmd/cycle", HA_CMD_CYCLE },           { "reflbo/reflbo-bb94/cmd/cycle_s", HA_CMD_CYCLE_S },
+        { "reflbo/reflbo-bb94/cmd/sync_mode", HA_CMD_SYNC_MODE },   { "reflbo/reflbo-bb94/cmd/quiet", HA_CMD_QUIET },
+        { "reflbo/reflbo-bb94/cmd/sync_interval", HA_CMD_SYNC_INTERVAL },
+        { "reflbo/reflbo-bb94/cmd/schedule", HA_CMD_SCHEDULE },     { "reflbo/reflbo-bb94/cmd/display_min", HA_CMD_DISPLAY_MIN },
+        { "reflbo/reflbo-bb94/cmd/in_cycle/home", HA_CMD_IN_CYCLE }, { "reflbo/reflbo-bb94/cmd/in_cycle/", HA_CMD_NONE },
+        { "reflbo/reflbo-bb94/cmd/in_cycle", HA_CMD_NONE },          { "reflbo/reflbo-bb94/cmd/in_cycle/a/b", HA_CMD_NONE },
+        { "reflbo/reflbo-bb94/cmd/in_cycle/a234567890123456", HA_CMD_NONE }, /* 16 bytes: no preset id */
     };
     for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
         const char *topic = k_cases[i].topic;
@@ -49,6 +57,47 @@ static void test_commands_come_by_their_topic(void)
     TEST_ASSERT_TRUE(ha_cmd_press("PRESS", 5));
     TEST_ASSERT_FALSE(ha_cmd_press("PRESSED", 7));
     TEST_ASSERT_FALSE(ha_cmd_press("press", 5));
+    char preset[16];
+    const char *t = "reflbo/reflbo-bb94/cmd/in_cycle/rain-radar";
+    TEST_ASSERT_TRUE(ha_cmd_preset_id("reflbo-bb94", t, strlen(t), preset, sizeof(preset)));
+    TEST_ASSERT_EQUAL_STRING("rain-radar", preset);
+    t = "reflbo/reflbo-bb94/cmd/cycle";
+    TEST_ASSERT_FALSE(ha_cmd_preset_id("reflbo-bb94", t, strlen(t), preset, sizeof(preset)));
+}
+
+/* D47: a switch's ON and OFF, a number clamped to its entity's range (HA may send "60" or "60.0"), an option by its
+ * name; anything else reads as nothing and the command is ignored. */
+static void test_settings_payloads_read_as_their_entities_send_them(void)
+{
+    bool on = false;
+    TEST_ASSERT_TRUE(ha_cmd_switch("ON", 2, &on));
+    TEST_ASSERT_TRUE(on);
+    TEST_ASSERT_TRUE(ha_cmd_switch("OFF", 3, &on));
+    TEST_ASSERT_FALSE(on);
+    TEST_ASSERT_FALSE(ha_cmd_switch("on", 2, &on));
+    TEST_ASSERT_FALSE(ha_cmd_switch("ONX", 2 + 1, &on));
+    int n = 0;
+    TEST_ASSERT_TRUE(ha_cmd_number("60", 2, 10, 3600, &n));
+    TEST_ASSERT_EQUAL_INT(60, n);
+    TEST_ASSERT_TRUE(ha_cmd_number("60.0", 4, 10, 3600, &n));
+    TEST_ASSERT_EQUAL_INT(60, n);
+    TEST_ASSERT_TRUE(ha_cmd_number("2.5", 3, 1, 15, &n));
+    TEST_ASSERT_EQUAL_INT(3, n); /* half away from zero */
+    TEST_ASSERT_TRUE(ha_cmd_number("5", 1, 10, 3600, &n));
+    TEST_ASSERT_EQUAL_INT(10, n);
+    TEST_ASSERT_TRUE(ha_cmd_number("99999999999", 11, 10, 3600, &n));
+    TEST_ASSERT_EQUAL_INT(3600, n);
+    TEST_ASSERT_TRUE(ha_cmd_number("-4", 2, 1, 15, &n));
+    TEST_ASSERT_EQUAL_INT(1, n);
+    TEST_ASSERT_FALSE(ha_cmd_number("", 0, 1, 15, &n));
+    TEST_ASSERT_FALSE(ha_cmd_number("abc", 3, 1, 15, &n));
+    TEST_ASSERT_FALSE(ha_cmd_number("0x10", 4, 1, 15, &n));
+    TEST_ASSERT_FALSE(ha_cmd_number("nan", 3, 1, 15, &n));
+    TEST_ASSERT_FALSE(ha_cmd_number("12 ", 3, 1, 15, &n));
+    TEST_ASSERT_EQUAL_INT(2, ha_cmd_option("always", 6, ha_sync_modes, HA_SYNC_MODES));
+    TEST_ASSERT_EQUAL_INT(0, ha_cmd_option("times", 5, ha_sync_modes, HA_SYNC_MODES));
+    TEST_ASSERT_EQUAL_INT(-1, ha_cmd_option("Always", 6, ha_sync_modes, HA_SYNC_MODES));
+    TEST_ASSERT_EQUAL_INT(-1, ha_cmd_option("alwaysX", 6 + 1, ha_sync_modes, HA_SYNC_MODES));
 }
 
 /* spec §12.7: up to 96 bytes, cut at a character; control characters as spaces. */
@@ -291,13 +340,17 @@ static void test_deep_payloads_are_refused(void)
     TEST_ASSERT_EQUAL_UINT(HA_TEXT_LEN - 1, strlen(s_v.text));
 }
 
+static const char *const k_in_cycle[] = { "home", "weather" };
+
 static ha_state_t sample_state(void)
 {
     return (ha_state_t){ .has_temp = true, .temp_c100 = 2140, .has_hum = true, .hum_pct100 = 4520, .has_battery = true,
                          .bat_pct = 78, .bat_mv = 3921, .charging = "discharging", .has_rssi = true, .rssi = -61,
                          .preset_id = "home", .preset_name = "Home", .last_sync = 1790307012, .fw = "0.1.0",
                          .uptime_s = 86400, .sync_problem = true, .sync_error = "weather: HTTP 503; energy: no session",
-                         .last_ok_sync = 1790220609, .next_sync = 1790350200 };
+                         .last_ok_sync = 1790220609, .next_sync = 1790350200, .has_settings = true, .cycle = true,
+                         .cycle_s = 60, .cycle_presets = k_in_cycle, .cycle_count = 2, .sync_mode = "times",
+                         .sync_interval_min = 60, .quiet = false, .schedule = true, .display_min = 1 };
 }
 
 /* spec §12.2's example, and the preset's name for the select; the sync's status (D41): with nothing failed
@@ -311,7 +364,9 @@ static void test_the_state_json(void)
                              "\"last_sync\":\"2026-09-25T03:30:12Z\",\"sync_problem\":true,"
                              "\"sync_error\":\"weather: HTTP 503; energy: no session\","
                              "\"last_ok_sync\":\"2026-09-24T03:30:09Z\",\"next_sync\":\"2026-09-25T15:30:00Z\","
-                             "\"fw\":\"0.1.0\",\"uptime_s\":86400}",
+                             "\"cycle\":true,\"cycle_s\":60,\"cycle_presets\":[\"home\",\"weather\"],"
+                             "\"sync_mode\":\"times\",\"sync_interval_min\":60,\"quiet\":false,\"schedule\":true,"
+                             "\"display_min\":1,\"fw\":\"0.1.0\",\"uptime_s\":86400}",
                              s_payload);
     st = (ha_state_t){ .charging = "unknown", .preset_id = "home", .preset_name = "Home", .fw = "0.1.0" };
     TEST_ASSERT_TRUE(ha_state_json(&st, s_payload, sizeof(s_payload)) > 0);
@@ -366,7 +421,24 @@ static void test_the_largest_state_fits(void)
                       .preset_id = id, .preset_name = name, .last_sync = 4000000000u, .sync_problem = true,
                       .sync_error = error, .last_ok_sync = 4000000000u, .next_sync = 4000000000u, .fw = fw,
                       .uptime_s = 4000000000u };
+    static char ids[16][16];
+    const char *list[16];
+    for (int i = 0; i < 16; i++) {
+        snprintf(ids[i], sizeof(ids[i]), "a2345678901234%c", 'a' + i);
+        list[i] = ids[i];
+    }
+    st.has_settings = true; /* D47: every preset in the cycle, every number at its widest */
+    st.cycle = true;
+    st.cycle_s = 3600;
+    st.cycle_presets = list;
+    st.cycle_count = 16;
+    st.sync_mode = "interval";
+    st.sync_interval_min = 1440;
+    st.quiet = st.schedule = true;
+    st.display_min = 15;
     static char out[HA_STATE_MAX];
+    static char big[4096];
+    printf("the largest state: %u bytes of %d\n", (unsigned)ha_state_json(&st, big, sizeof(big)), HA_STATE_MAX);
     size_t n = ha_state_json(&st, out, sizeof(out));
     TEST_ASSERT_TRUE_MESSAGE(n > 0, "the largest state doesn't fit HA_STATE_MAX");
 }
@@ -380,11 +452,13 @@ static void test_expire_after(void)
 }
 
 static const char *const k_presets[] = { "Home", "Indoor", "Weather", "Focus clock", "Rain radar", "Flights" };
+static const char *const k_preset_ids[] = { "home", "indoor", "weather", "focus", "rain", "flights" };
 
 static ha_disc_t discovery(void)
 {
     return (ha_disc_t){ .id = "reflbo-bb94", .prefix = "homeassistant", .fw = "0.1.0", .expire_after_s = 173400,
-                        .presets = k_presets, .preset_count = 6, .broker = "192.168.1.10:1883" };
+                        .presets = k_presets, .preset_ids = k_preset_ids, .preset_count = 6,
+                        .broker = "192.168.1.10:1883" };
 }
 
 /* Golden JSON for every entity (spec §17): test/host/fixtures/ha/discovery.txt holds each topic and payload
@@ -399,7 +473,8 @@ static void test_discovery_matches_its_golden(void)
     golden[n] = '\0';
     ha_disc_t d = discovery();
     size_t at = 0;
-    for (int i = 0; i < HA_DISC_COUNT; i++) {
+    TEST_ASSERT_EQUAL_INT(HA_DISC_FIXED + 6, ha_disc_count(&d)); /* D47: a switch for each preset */
+    for (int i = 0; i < ha_disc_count(&d); i++) {
         TEST_ASSERT_TRUE(ha_disc_message(&d, i, s_topic, sizeof(s_topic), s_payload, sizeof(s_payload)));
         at += (size_t)snprintf(made + at, sizeof(made) - at, "%s\n%s\n\n", s_topic, s_payload);
         cJSON *json = cJSON_Parse(s_payload);
@@ -414,7 +489,10 @@ static void test_discovery_matches_its_golden(void)
         }
     }
     TEST_ASSERT_EQUAL_STRING(golden, made);
-    TEST_ASSERT_FALSE(ha_disc_message(&d, HA_DISC_COUNT, s_topic, sizeof(s_topic), s_payload, sizeof(s_payload)));
+    TEST_ASSERT_FALSE(ha_disc_message(&d, ha_disc_count(&d), s_topic, sizeof(s_topic), s_payload, sizeof(s_payload)));
+    /* a preset that is gone: its switch's config topic, for an empty retained message */
+    TEST_ASSERT_TRUE(ha_disc_cycle_topic(&d, "rain", s_topic, sizeof(s_topic)));
+    TEST_ASSERT_EQUAL_STRING("homeassistant/switch/reflbo-bb94/in_cycle_rain/config", s_topic);
 }
 
 /* Discovery goes out again when its hash changes (spec §12.3): the preset names, the expected interval, the
@@ -440,6 +518,10 @@ static void test_the_hash_follows_what_discovery_says(void)
     e = d;
     e.broker = "homeassistant.local:1883"; /* another broker hasn't seen them */
     TEST_ASSERT_NOT_EQUAL(h, ha_disc_hash(&e));
+    const char *ids[] = { "home", "indoor", "weather", "focus", "radar", "flights" }; /* D47: a preset's id */
+    e = d;
+    e.preset_ids = ids;
+    TEST_ASSERT_NOT_EQUAL(h, ha_disc_hash(&e));
 }
 
 /* The largest discovery message: 16 presets with the longest names in the select, of control characters,
@@ -453,12 +535,20 @@ static void test_the_largest_discovery_message_fits(void)
         names[i][22] = (char)('a' + i);
         list[i] = names[i];
     }
+    static char idv[16][16];
+    const char *ids[16];
+    for (int i = 0; i < 16; i++) {
+        snprintf(idv[i], sizeof(idv[i]), "a2345678901234%c", 'a' + i);
+        ids[i] = idv[i];
+    }
     ha_disc_t d = discovery();
     d.presets = list;
+    d.preset_ids = ids;
     d.preset_count = 16;
     d.prefix = "a234567890123456789012345678901"; /* 31 bytes */
     int largest = 0;
-    for (int i = 0; i < HA_DISC_COUNT; i++) {
+    TEST_ASSERT_EQUAL_INT(HA_DISC_MAX, ha_disc_count(&d));
+    for (int i = 0; i < ha_disc_count(&d); i++) {
         TEST_ASSERT_TRUE(ha_disc_message(&d, i, s_topic, sizeof(s_topic), s_payload, sizeof(s_payload)));
         int len = (int)strlen(s_payload);
         largest = len > largest ? len : largest;
@@ -483,7 +573,7 @@ static void test_key_presses_have_their_payloads(void)
             char want[48];
             snprintf(want, sizeof(want), "\"payload\":\"%s\"", ha_action_payload(boot != 0, (ha_press_t)p));
             bool found = false;
-            for (int i = 0; i < HA_DISC_COUNT && !found; i++) {
+            for (int i = 0; i < ha_disc_count(&d) && !found; i++) {
                 TEST_ASSERT_TRUE(ha_disc_message(&d, i, s_topic, sizeof(s_topic), s_payload, sizeof(s_payload)));
                 found = strstr(s_payload, want) != NULL;
             }
@@ -497,6 +587,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_topics_are_under_the_device_id);
     RUN_TEST(test_commands_come_by_their_topic);
+    RUN_TEST(test_settings_payloads_read_as_their_entities_send_them);
     RUN_TEST(test_a_message_is_cut_at_a_character);
     RUN_TEST(test_numbers_keep_their_decimals_or_the_precision);
     RUN_TEST(test_texts_are_cut_at_a_character);

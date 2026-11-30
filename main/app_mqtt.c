@@ -230,6 +230,23 @@ static void build_state(ha_state_t *out)
     const ui_preset_t *p = &presets->presets[presets->active];
     out->preset_id = p->id;
     out->preset_name = p->name;
+    static const char *in_cycle[UI_PRESET_MAX]; /* D47: the settings HA changes */
+    out->cycle_count = 0;
+    for (int i = 0; i < presets->count; i++) {
+        if (presets->presets[i].in_cycle) {
+            in_cycle[out->cycle_count++] = presets->presets[i].id;
+        }
+    }
+    const settings_t *set = app_settings();
+    out->has_settings = true;
+    out->cycle = presets->cycle_enabled;
+    out->cycle_s = presets->cycle_interval_s;
+    out->cycle_presets = in_cycle;
+    out->sync_mode = ha_sync_modes[set->sync_mode < HA_SYNC_MODES ? set->sync_mode : 0];
+    out->sync_interval_min = set->sync_interval_min;
+    out->quiet = set->quiet;
+    out->schedule = presets->schedule.enabled;
+    out->display_min = set->display_every_min;
     state_sync_status(st, out);
 }
 
@@ -244,17 +261,19 @@ static void fill_payloads(void *arg)
         out->state[0] = '\0';
     }
     const ui_presets_t *p = app_presets();
-    const char *names[UI_PRESET_MAX];
+    const char *names[UI_PRESET_MAX], *ids[UI_PRESET_MAX];
     for (int i = 0; i < p->count; i++) {
         names[i] = p->presets[i].name;
+        ids[i] = p->presets[i].id; /* D47: each preset's switch */
     }
     char id[16], broker[SETTINGS_HOST_LEN + 8];
     device_id(id, sizeof(id));
     snprintf(broker, sizeof(broker), "%s:%u", app_settings()->mqtt_host, app_settings()->mqtt_port);
     ha_disc_t d = { .id = id, .prefix = app_settings()->mqtt_prefix, .fw = esp_app_get_description()->version,
-                    .expire_after_s = ha_expire_after_s(expected_s()), .presets = names, .preset_count = p->count,
-                    .broker = broker };
-    for (int i = 0; i < HA_DISC_COUNT; i++) {
+                    .expire_after_s = ha_expire_after_s(expected_s()), .presets = names, .preset_ids = ids,
+                    .preset_count = p->count, .broker = broker };
+    out->count = ha_disc_count(&d);
+    for (int i = 0; i < out->count; i++) {
         if (!ha_disc_message(&d, i, out->topic[i], sizeof(out->topic[i]), out->payload[i], sizeof(out->payload[i]))) {
             ESP_LOGE(TAG, "discovery config %d doesn't fit: left out", i);
             out->topic[i][0] = '\0';
@@ -270,12 +289,135 @@ static bool on_payloads(ha_payloads_t *out)
 
 typedef struct {
     ha_cmd_t cmd;
+    char preset[HA_PRESET_ID_LEN]; /* cmd/in_cycle/<id>'s (D47) */
     bool press;                /* the payload is a button's PRESS */
     bool fits;                 /* the whole payload is in `text` */
     char text[HA_MESSAGE_LEN]; /* a preset's id or name, or the message */
 } command_t;
 
 /* spec §12.4: on the app task, in the order the commands came. */
+_Static_assert(SETTINGS_SYNC_TIMES == 0 && SETTINGS_SYNC_INTERVAL == 1 && SETTINGS_SYNC_ALWAYS == 2 &&
+                   SETTINGS_SYNC_MANUAL == 3 && HA_SYNC_MODES == 4,
+               "ha_sync_modes names sync.mode's values in their order");
+_Static_assert(HA_PRESETS_MAX == UI_PRESET_MAX && HA_PRESET_ID_LEN == UI_PRESET_ID_LEN, "HA sees every preset");
+
+/* D47 (spec §12.4): a setting from HA, through the page's own path; true if it changed. Each payload that doesn't read
+ * is logged and ignored. */
+static bool patch(const char *json)
+{
+    char err[112];
+    esp_err_t e = app_ui_patch_settings(json, err, sizeof(err)); /* checks, saves, a PC session's end (D45) */
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "%s: %s", json, err);
+    }
+    return e == ESP_OK;
+}
+
+static bool apply_presets(const ui_presets_t *next)
+{
+    EXT_RAM_BSS_ATTR static ui_presets_t now;
+    now = *app_presets();
+    if (memcmp(&now, next, sizeof(now)) == 0) {
+        return false; /* the same: no write */
+    }
+    app_ui_replace_presets(next);
+    return true;
+}
+
+static bool apply_setting(const command_t *c)
+{
+    const settings_t *set = app_settings();
+    EXT_RAM_BSS_ATTR static ui_presets_t next;
+    next = *app_presets();
+    bool on = false;
+    int n = 0;
+    char json[96];
+    const char *text = c->text;
+    size_t len = strlen(text);
+    switch (c->cmd) {
+    case HA_CMD_CYCLE:
+    case HA_CMD_QUIET:
+    case HA_CMD_SCHEDULE:
+    case HA_CMD_IN_CYCLE:
+        if (!ha_cmd_switch(text, len, &on)) {
+            ESP_LOGW(TAG, "command %d: \"%s\" isn't ON or OFF; ignored", c->cmd, text);
+            return false;
+        }
+        break;
+    case HA_CMD_CYCLE_S:
+    case HA_CMD_SYNC_INTERVAL:
+    case HA_CMD_DISPLAY_MIN: {
+        static const int k_min[] = { HA_CYCLE_MIN_S, HA_SYNC_INTERVAL_MIN, HA_DISPLAY_MIN };
+        static const int k_max[] = { HA_CYCLE_MAX_S, HA_SYNC_INTERVAL_MAX, HA_DISPLAY_MAX };
+        int k = c->cmd == HA_CMD_CYCLE_S ? 0 : c->cmd == HA_CMD_SYNC_INTERVAL ? 1 : 2;
+        if (!ha_cmd_number(text, len, k_min[k], k_max[k], &n)) {
+            ESP_LOGW(TAG, "command %d: \"%s\" isn't a number; ignored", c->cmd, text);
+            return false;
+        }
+        break;
+    }
+    case HA_CMD_SYNC_MODE:
+        n = ha_cmd_option(text, len, ha_sync_modes, HA_SYNC_MODES);
+        if (n < 0) {
+            ESP_LOGW(TAG, "cmd/sync_mode: no option \"%s\"; ignored", text);
+            return false;
+        }
+        break;
+    default:
+        return false;
+    }
+    ESP_LOGI(TAG, "command %d%s%s: %s", c->cmd, c->preset[0] ? " for " : "", c->preset, text);
+    switch (c->cmd) {
+    case HA_CMD_CYCLE:
+        if (next.cycle_enabled == on) {
+            return false;
+        }
+        app_ui_set_cycle(on); /* as the menu's Auto-cycle: saved, the interval from now */
+        return true;
+    case HA_CMD_CYCLE_S:
+        next.cycle_interval_s = (uint16_t)n;
+        return apply_presets(&next);
+    case HA_CMD_SCHEDULE:
+        next.schedule.enabled = on;
+        return apply_presets(&next);
+    case HA_CMD_IN_CYCLE: {
+        int i = ui_presets_find(&next, c->preset);
+        if (i < 0) {
+            ESP_LOGW(TAG, "cmd/in_cycle: no preset \"%s\"; ignored", c->preset);
+            return false;
+        }
+        next.presets[i].in_cycle = on;
+        return apply_presets(&next);
+    }
+    case HA_CMD_SYNC_MODE:
+        if (set->sync_mode == n) {
+            return false;
+        }
+        snprintf(json, sizeof(json), "{\"sync\":{\"mode\":\"%s\"}}", ha_sync_modes[n]);
+        return patch(json);
+    case HA_CMD_SYNC_INTERVAL:
+        if (set->sync_interval_min == n) {
+            return false;
+        }
+        snprintf(json, sizeof(json), "{\"sync\":{\"interval_min\":%d}}", n);
+        return patch(json);
+    case HA_CMD_QUIET:
+        if (set->quiet == on) {
+            return false;
+        }
+        snprintf(json, sizeof(json), "{\"sync\":{\"quiet\":{\"enabled\":%s}}}", on ? "true" : "false");
+        return patch(json);
+    case HA_CMD_DISPLAY_MIN:
+        if (set->display_every_min == n) {
+            return false;
+        }
+        snprintf(json, sizeof(json), "{\"display\":{\"update_min\":%d}}", n);
+        return patch(json);
+    default:
+        return false;
+    }
+}
+
 static void apply_command(void *arg)
 {
     command_t *c = arg;
@@ -309,6 +451,8 @@ static void apply_command(void *arg)
         ha_store_set_message(&s_store, c->text, time(NULL));
         ESP_LOGI(TAG, "cmd/message: %s", c->text[0] != '\0' ? c->text : "cleared");
         app_ui_render();
+    } else if (apply_setting(c)) {
+        s_state_now = true;
     }
     if (s_state_now && s_keeping) {
         s_check_ms = 0; /* sync mode `always`: the next tick publishes it; a sync's session does at its end */
@@ -316,7 +460,7 @@ static void apply_command(void *arg)
     free(c);
 }
 
-static void on_command(ha_cmd_t cmd, const char *payload, size_t len)
+static void on_command(ha_cmd_t cmd, const char *preset, const char *payload, size_t len)
 {
     command_t *c = calloc(1, sizeof(*c));
     if (c == NULL) {
@@ -324,6 +468,7 @@ static void on_command(ha_cmd_t cmd, const char *payload, size_t len)
         return;
     }
     c->cmd = cmd;
+    snprintf(c->preset, sizeof(c->preset), "%s", preset);
     c->press = ha_cmd_press(payload, len);
     if (cmd == HA_CMD_MESSAGE) {
         ha_message_text(payload, len, c->text, sizeof(c->text)); /* cut at a character (spec §12.7) */

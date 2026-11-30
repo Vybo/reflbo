@@ -34,13 +34,15 @@ typedef struct {
 typedef struct {
     char state[HA_STATE_MAX];
     uint32_t disc_hash; /* ha_disc_hash() */
-    char topic[HA_DISC_COUNT][HA_TOPIC_MAX];
-    char payload[HA_DISC_COUNT][HA_PAYLOAD_MAX];
+    int count;          /* the configs: ha_disc_count(), the presets' switches from HA_DISC_FIXED (D47) */
+    char topic[HA_DISC_MAX][HA_TOPIC_MAX];
+    char payload[HA_DISC_MAX][HA_PAYLOAD_MAX];
 } ha_payloads_t;
 
 typedef struct {
     /* On the client's tasks: they hand over to the app task and return at once. */
-    void (*command)(ha_cmd_t cmd, const char *payload, size_t len);
+    /* `preset`: cmd/in_cycle/<preset id>'s id (D47), "" for every other command */
+    void (*command)(ha_cmd_t cmd, const char *preset, const char *payload, size_t len);
     void (*value)(const char *key, const ha_value_t *v);
     void (*status)(void); /* the connection came or went */
     /* Fills `out`; the client's task waits while the app task builds it. False if it couldn't. */

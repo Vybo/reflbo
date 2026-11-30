@@ -23,19 +23,47 @@ void ha_topic(char *out, size_t size, const char *id, const char *leaf)
     snprintf(out, size, "reflbo/%s/%s", id, leaf);
 }
 
-ha_cmd_t ha_cmd_parse(const char *id, const char *topic, size_t len)
+const char *const ha_sync_modes[HA_SYNC_MODES] = { "times", "interval", "always", "manual" };
+
+bool ha_cmd_preset_id(const char *id, const char *topic, size_t len, char *out, size_t size)
 {
     char prefix[HA_TOPIC_MAX];
+    ha_topic(prefix, sizeof(prefix), id, "cmd/in_cycle/");
+    size_t p = strlen(prefix);
+    if (len <= p || len - p >= HA_PRESET_ID_LEN || len - p >= size || memcmp(topic, prefix, p) != 0 ||
+        memchr(topic + p, '/', len - p) != NULL) {
+        return false;
+    }
+    memcpy(out, topic + p, len - p);
+    out[len - p] = '\0';
+    return true;
+}
+
+ha_cmd_t ha_cmd_parse(const char *id, const char *topic, size_t len)
+{
+    char prefix[HA_TOPIC_MAX], preset[HA_PRESET_ID_LEN];
     ha_topic(prefix, sizeof(prefix), id, "cmd/");
     size_t p = strlen(prefix);
     if (len <= p || memcmp(topic, prefix, p) != 0) {
         return HA_CMD_NONE;
     }
+    if (ha_cmd_preset_id(id, topic, len, preset, sizeof(preset))) {
+        return HA_CMD_IN_CYCLE;
+    }
     static const struct {
         const char *name;
         ha_cmd_t cmd;
-    } k_cmds[] = { { "preset", HA_CMD_PRESET }, { "next", HA_CMD_NEXT }, { "sync", HA_CMD_SYNC },
-                   { "message", HA_CMD_MESSAGE } };
+    } k_cmds[] = { { "preset", HA_CMD_PRESET },
+                   { "next", HA_CMD_NEXT },
+                   { "sync", HA_CMD_SYNC },
+                   { "message", HA_CMD_MESSAGE },
+                   { "cycle", HA_CMD_CYCLE },
+                   { "cycle_s", HA_CMD_CYCLE_S },
+                   { "sync_mode", HA_CMD_SYNC_MODE },
+                   { "sync_interval", HA_CMD_SYNC_INTERVAL },
+                   { "quiet", HA_CMD_QUIET },
+                   { "schedule", HA_CMD_SCHEDULE },
+                   { "display_min", HA_CMD_DISPLAY_MIN } };
     for (size_t i = 0; i < sizeof(k_cmds) / sizeof(k_cmds[0]); i++) {
         if (len - p == strlen(k_cmds[i].name) && memcmp(topic + p, k_cmds[i].name, len - p) == 0) {
             return k_cmds[i].cmd;
@@ -47,6 +75,56 @@ ha_cmd_t ha_cmd_parse(const char *id, const char *topic, size_t len)
 bool ha_cmd_press(const char *payload, size_t len)
 {
     return len == 5 && memcmp(payload, "PRESS", 5) == 0;
+}
+
+bool ha_cmd_switch(const char *payload, size_t len, bool *on)
+{
+    if (len == 2 && memcmp(payload, "ON", 2) == 0) {
+        *on = true;
+        return true;
+    }
+    if (len == 3 && memcmp(payload, "OFF", 3) == 0) {
+        *on = false;
+        return true;
+    }
+    return false;
+}
+
+bool ha_cmd_number(const char *payload, size_t len, int min, int max, int *out)
+{
+    char text[24];
+    if (len == 0 || len >= sizeof(text)) {
+        return false;
+    }
+    size_t i = payload[0] == '-' ? 1 : 0, digits = 0, dots = 0;
+    for (; i < len; i++) { /* a plain decimal: no hex, exponent, spaces, "nan" or "inf" */
+        if (payload[i] == '.') {
+            dots++;
+        } else if (payload[i] >= '0' && payload[i] <= '9') {
+            digits++;
+        } else {
+            return false;
+        }
+    }
+    if (digits == 0 || dots > 1) {
+        return false;
+    }
+    memcpy(text, payload, len);
+    text[len] = '\0';
+    double v = strtod(text, NULL);
+    v = v < 0 ? -floor(-v + 0.5) : floor(v + 0.5);
+    *out = v < min ? min : v > max ? max : (int)v;
+    return true;
+}
+
+int ha_cmd_option(const char *payload, size_t len, const char *const options[], int count)
+{
+    for (int i = 0; i < count; i++) {
+        if (strlen(options[i]) == len && memcmp(payload, options[i], len) == 0) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 /* `len` bytes of `text`, control characters as spaces, cut at a character to fit `size`. */
@@ -310,6 +388,19 @@ size_t ha_state_json(const ha_state_t *s, char *out, size_t size)
     cJSON_AddStringToObject(o, "sync_error", s->sync_error != NULL && s->sync_error[0] ? s->sync_error : "none");
     add_time(o, "last_ok_sync", s->last_ok_sync);
     add_time(o, "next_sync", s->next_sync);
+    if (s->has_settings) { /* D47: what HA's switches, numbers and select show */
+        cJSON_AddBoolToObject(o, "cycle", s->cycle);
+        cJSON_AddNumberToObject(o, "cycle_s", s->cycle_s);
+        cJSON *ids = cJSON_AddArrayToObject(o, "cycle_presets");
+        for (int i = 0; i < s->cycle_count; i++) {
+            cJSON_AddItemToArray(ids, cJSON_CreateString(s->cycle_presets[i]));
+        }
+        cJSON_AddStringToObject(o, "sync_mode", s->sync_mode != NULL ? s->sync_mode : ha_sync_modes[0]);
+        cJSON_AddNumberToObject(o, "sync_interval_min", s->sync_interval_min);
+        cJSON_AddBoolToObject(o, "quiet", s->quiet);
+        cJSON_AddBoolToObject(o, "schedule", s->schedule);
+        cJSON_AddNumberToObject(o, "display_min", s->display_min);
+    }
     cJSON_AddStringToObject(o, "fw", s->fw != NULL ? s->fw : "");
     cJSON_AddNumberToObject(o, "uptime_s", s->uptime_s);
     bool ok = size > 0 && cJSON_PrintPreallocated(o, out, (int)size, false);
@@ -363,7 +454,7 @@ static const struct {
     const char *device_class; /* a sensor's, NULL for a text; a trigger's subtype */
     const char *unit;
     bool diagnostic;
-} k_entities[HA_DISC_COUNT] = {
+} k_entities[] = {
     { E_SENSOR, "temperature", "Temperature", "temp", "temperature", "\xC2\xB0" "C", false },
     { E_SENSOR, "humidity", "Humidity", "hum", "humidity", "%", false },
     { E_SENSOR, "battery", "Battery", "bat_pct", "battery", "%", false },
@@ -387,6 +478,110 @@ static const struct {
     { E_TRIGGER, "boot_long", "button_long_press", "boot_long", "button_2", NULL, false },
 };
 
+#define BASE_COUNT ((int)(sizeof(k_entities) / sizeof(k_entities[0])))
+
+/* D47: the settings HA changes, after the entities above, then a switch for each preset (spec §12.3). */
+typedef enum { S_SWITCH, S_NUMBER, S_SELECT } setting_kind_t;
+static const struct {
+    setting_kind_t kind;
+    const char *object, *name;
+    const char *key; /* in the state */
+    const char *cmd; /* cmd/<cmd> */
+    const char *unit;
+    int min, max;
+} k_settings[] = {
+    { S_SWITCH, "auto_cycle", "Auto-cycle", "cycle", "cycle", NULL, 0, 0 },
+    { S_NUMBER, "cycle_interval", "Cycle interval", "cycle_s", "cycle_s", "s", HA_CYCLE_MIN_S, HA_CYCLE_MAX_S },
+    { S_SELECT, "sync_mode", "Sync mode", "sync_mode", "sync_mode", NULL, 0, 0 },
+    { S_NUMBER, "sync_interval", "Sync interval", "sync_interval_min", "sync_interval", "min", HA_SYNC_INTERVAL_MIN,
+      HA_SYNC_INTERVAL_MAX },
+    { S_SWITCH, "quiet_hours", "Quiet hours", "quiet", "quiet", NULL, 0, 0 },
+    { S_SWITCH, "schedule", "Schedule", "schedule", "schedule", NULL, 0, 0 },
+    { S_NUMBER, "display_update", "Display update", "display_min", "display_min", "min", HA_DISPLAY_MIN, HA_DISPLAY_MAX },
+};
+_Static_assert(sizeof(k_entities) / sizeof(k_entities[0]) + sizeof(k_settings) / sizeof(k_settings[0]) == HA_DISC_FIXED,
+               "HA_DISC_FIXED counts every config but the presets' switches");
+
+static void add_device(cJSON *o, const ha_disc_t *d)
+{
+    cJSON *dev = cJSON_AddObjectToObject(o, "device");
+    cJSON *ids = cJSON_AddArrayToObject(dev, "identifiers");
+    cJSON_AddItemToArray(ids, cJSON_CreateString(d->id));
+    cJSON_AddStringToObject(dev, "name", d->id);
+    cJSON_AddStringToObject(dev, "model", MODEL);
+    cJSON_AddStringToObject(dev, "manufacturer", MANUFACTURER);
+    cJSON_AddStringToObject(dev, "sw_version", d->fw);
+}
+
+int ha_disc_count(const ha_disc_t *d)
+{
+    int n = d->preset_ids != NULL ? d->preset_count : 0;
+    return HA_DISC_FIXED + (n < 0 ? 0 : n > HA_PRESETS_MAX ? HA_PRESETS_MAX : n);
+}
+
+bool ha_disc_cycle_topic(const ha_disc_t *d, const char *preset_id, char *topic, size_t size)
+{
+    int n = snprintf(topic, size, "%s/switch/%s/in_cycle_%s/config", d->prefix, d->id, preset_id);
+    return n > 0 && (size_t)n < size;
+}
+
+/* Setting `s` of k_settings, or with `s` past them preset `s - count`'s switch: a config entity under the device. */
+static bool setting_message(const ha_disc_t *d, int s, char *topic, size_t topic_size, char *payload,
+                            size_t payload_size)
+{
+    int count = (int)(sizeof(k_settings) / sizeof(k_settings[0]));
+    char object[32], name[48], text[HA_TOPIC_MAX], cmd[HA_TOPIC_MAX];
+    setting_kind_t kind;
+    if (s < count) {
+        kind = k_settings[s].kind;
+        snprintf(object, sizeof(object), "%s", k_settings[s].object);
+        snprintf(name, sizeof(name), "%s", k_settings[s].name);
+        snprintf(cmd, sizeof(cmd), "cmd/%s", k_settings[s].cmd);
+    } else {
+        const char *pid = d->preset_ids[s - count];
+        kind = S_SWITCH;
+        snprintf(object, sizeof(object), "in_cycle_%s", pid);
+        snprintf(name, sizeof(name), "In the cycle: %s", d->presets[s - count]);
+        snprintf(cmd, sizeof(cmd), "cmd/in_cycle/%s", pid);
+    }
+    static const char *const k_components[] = { "switch", "number", "select" };
+    int n = snprintf(topic, topic_size, "%s/%s/%s/%s/config", d->prefix, k_components[kind], d->id, object);
+    if (n < 0 || (size_t)n >= topic_size) {
+        return false;
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "name", name);
+    snprintf(text, sizeof(text), "%s_%s", d->id, object);
+    cJSON_AddStringToObject(o, "unique_id", text);
+    ha_topic(text, sizeof(text), d->id, "state");
+    cJSON_AddStringToObject(o, "state_topic", text);
+    if (s >= count) { /* the state lists the presets in the cycle by id */
+        snprintf(text, sizeof(text), "{{ 'ON' if '%s' in value_json.cycle_presets else 'OFF' }}", d->preset_ids[s - count]);
+    } else if (kind == S_SWITCH) {
+        snprintf(text, sizeof(text), "{{ 'ON' if value_json.%s else 'OFF' }}", k_settings[s].key);
+    } else {
+        snprintf(text, sizeof(text), "{{ value_json.%s }}", k_settings[s].key);
+    }
+    cJSON_AddStringToObject(o, "value_template", text);
+    ha_topic(text, sizeof(text), d->id, cmd);
+    cJSON_AddStringToObject(o, "command_topic", text);
+    if (kind == S_NUMBER) {
+        cJSON_AddNumberToObject(o, "min", k_settings[s].min);
+        cJSON_AddNumberToObject(o, "max", k_settings[s].max);
+        cJSON_AddNumberToObject(o, "step", 1);
+        cJSON_AddStringToObject(o, "mode", "box");
+        cJSON_AddStringToObject(o, "unit_of_measurement", k_settings[s].unit);
+    } else if (kind == S_SELECT) {
+        cJSON_AddItemToObject(o, "options", cJSON_CreateStringArray(ha_sync_modes, HA_SYNC_MODES));
+    }
+    cJSON_AddStringToObject(o, "entity_category", "config");
+    cJSON_AddNumberToObject(o, "qos", 1); /* commands wait in the persistent session (spec §12.4) */
+    add_device(o, d);
+    bool ok = payload_size > 0 && cJSON_PrintPreallocated(o, payload, (int)payload_size, false);
+    cJSON_Delete(o);
+    return ok;
+}
+
 static const char *component(entity_kind_t kind)
 {
     static const char *const k_components[] = { "sensor", "binary_sensor", "select", "button", "notify",
@@ -397,8 +592,11 @@ static const char *component(entity_kind_t kind)
 bool ha_disc_message(const ha_disc_t *d, int i, char *topic, size_t topic_size, char *payload,
                      size_t payload_size)
 {
-    if (i < 0 || i >= HA_DISC_COUNT) {
+    if (i < 0 || i >= ha_disc_count(d)) {
         return false;
+    }
+    if (i >= BASE_COUNT) {
+        return setting_message(d, i - BASE_COUNT, topic, topic_size, payload, payload_size);
     }
     entity_kind_t kind = k_entities[i].kind;
     int n = snprintf(topic, topic_size, "%s/%s/%s/%s/config", d->prefix, component(kind), d->id, k_entities[i].object);
@@ -464,13 +662,7 @@ bool ha_disc_message(const ha_disc_t *d, int i, char *topic, size_t topic_size, 
         }
         cJSON_AddNumberToObject(o, "qos", 1); /* commands wait in the persistent session (spec §12.4) */
     }
-    cJSON *dev = cJSON_AddObjectToObject(o, "device");
-    cJSON *ids = cJSON_AddArrayToObject(dev, "identifiers");
-    cJSON_AddItemToArray(ids, cJSON_CreateString(d->id));
-    cJSON_AddStringToObject(dev, "name", d->id);
-    cJSON_AddStringToObject(dev, "model", MODEL);
-    cJSON_AddStringToObject(dev, "manufacturer", MANUFACTURER);
-    cJSON_AddStringToObject(dev, "sw_version", d->fw);
+    add_device(o, d);
     bool ok = payload_size > 0 && cJSON_PrintPreallocated(o, payload, (int)payload_size, false);
     cJSON_Delete(o);
     return ok;
@@ -483,7 +675,7 @@ uint32_t ha_disc_hash(const ha_disc_t *d)
     if (d->broker != NULL) {
         crc = util_crc32(crc, d->broker, strlen(d->broker) + 1);
     }
-    for (int i = 0; topic != NULL && payload != NULL && i < HA_DISC_COUNT; i++) {
+    for (int i = 0; topic != NULL && payload != NULL && i < ha_disc_count(d); i++) {
         if (ha_disc_message(d, i, topic, HA_TOPIC_MAX, payload, HA_PAYLOAD_MAX)) {
             crc = util_crc32(crc, topic, strlen(topic) + 1);
             crc = util_crc32(crc, payload, strlen(payload) + 1);

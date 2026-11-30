@@ -34,6 +34,7 @@ static const char *TAG = "ha_mqtt";
 #define ACKS_AHEAD 4 /* QoS 1 messages in flight at once */
 #define SUBSCRIBE_CHUNK 8
 #define NVS_KEY_DISC "mqtt_disc" /* in `sys`: the hash of the discovery configs that went out (spec §12.3) */
+#define NVS_KEY_CYCLE "mqtt_cyc" /* in `sys`: the presets' switch topics that went out (D47) */
 
 #define BIT_CONNECTED BIT0
 #define BIT_DOWN BIT1
@@ -155,7 +156,11 @@ static void on_data(esp_mqtt_event_handle_t e)
         if (e->retain) { /* commands aren't retained (spec §12.2): one would come back at every session */
             ESP_LOGW(TAG, "a retained command on %.*s: ignored", e->topic_len, e->topic);
         } else {
-            s_hooks.command(cmd, e->data, (size_t)e->data_len);
+            char preset[HA_PRESET_ID_LEN] = "";
+            if (cmd == HA_CMD_IN_CYCLE) {
+                ha_cmd_preset_id(s_conn.id, e->topic, (size_t)e->topic_len, preset, sizeof(preset));
+            }
+            s_hooks.command(cmd, preset, e->data, (size_t)e->data_len);
         }
         return;
     }
@@ -369,6 +374,44 @@ static void disc_hash_save(uint32_t hash)
     nvs_close(nvs);
 }
 
+/* D47: the presets' switch topics that went out last, NUL after each, in NVS sys/mqtt_cyc: a preset deleted since
+ * (or another prefix) leaves its switch's topic there, which an empty retained message then takes out of HA. */
+static size_t cycle_topics_saved(char *out, size_t size)
+{
+    nvs_handle_t nvs;
+    size_t len = 0;
+    if (nvs_open("sys", NVS_READONLY, &nvs) == ESP_OK) {
+        len = size;
+        if (nvs_get_blob(nvs, NVS_KEY_CYCLE, out, &len) != ESP_OK) {
+            len = 0;
+        }
+        nvs_close(nvs);
+    }
+    return len;
+}
+
+static void cycle_topics_save(const char *list, size_t len)
+{
+    nvs_handle_t nvs;
+    if (nvs_open("sys", NVS_READWRITE, &nvs) != ESP_OK) {
+        return;
+    }
+    if ((len > 0 ? nvs_set_blob(nvs, NVS_KEY_CYCLE, list, len) : nvs_erase_key(nvs, NVS_KEY_CYCLE)) == ESP_OK) {
+        nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+}
+
+static bool in_list(const char *list, size_t len, const char *topic)
+{
+    for (size_t at = 0; at < len; at += strlen(list + at) + 1) {
+        if (strcmp(list + at, topic) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool publish_qos1(const char *topic, const char *payload, int64_t end_ms)
 {
     wait_acks(&s_pubacks, ACKS_AHEAD - 1, end_ms);
@@ -392,7 +435,21 @@ static bool publish_payloads(int64_t end_ms)
      * state, may have lost the retained configs too */
     bool disc = s_conn.discovery && (!s_session_present || s_payloads.disc_hash != disc_hash_saved());
     bool ok = true;
-    for (int i = 0; disc && ok && i < HA_DISC_COUNT; i++) {
+    EXT_RAM_BSS_ATTR static char was[HA_PRESETS_MAX * HA_TOPIC_MAX], now[HA_PRESETS_MAX * HA_TOPIC_MAX];
+    size_t was_len = disc ? cycle_topics_saved(was, sizeof(was)) : 0, now_len = 0;
+    for (int i = HA_DISC_FIXED; i < s_payloads.count && i < HA_DISC_MAX; i++) {
+        size_t n = strlen(s_payloads.topic[i]) + 1;
+        if (n > 1 && now_len + n <= sizeof(now)) {
+            memcpy(now + now_len, s_payloads.topic[i], n);
+            now_len += n;
+        }
+    }
+    for (size_t at = 0; disc && ok && at < was_len; at += strlen(was + at) + 1) {
+        if (was[at] != '\0' && !in_list(now, now_len, was + at)) {
+            ok = publish_qos1(was + at, "", end_ms); /* a preset that is gone: HA removes its switch (D47) */
+        }
+    }
+    for (int i = 0; disc && ok && i < s_payloads.count && i < HA_DISC_MAX; i++) {
         if (s_payloads.topic[i][0] != '\0') { /* the app leaves out a config that didn't fit */
             ok = publish_qos1(s_payloads.topic[i], s_payloads.payload[i], end_ms);
         }
@@ -407,6 +464,7 @@ static bool publish_payloads(int64_t end_ms)
         set_detail(s_detail, s_connected ? "publish timed out" : "connection lost");
     } else if (disc) {
         disc_hash_save(s_payloads.disc_hash);
+        cycle_topics_save(now, now_len);
         ESP_LOGI(TAG, "discovery published");
     }
     return ok;

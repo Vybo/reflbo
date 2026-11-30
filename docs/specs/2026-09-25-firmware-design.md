@@ -1084,7 +1084,7 @@ M7 (D5, D7, D32): the board publishes its state to Home Assistant through MQTT d
 | `homeassistant/<component>/<id>/<object>/config` | out | 1, retained | Discovery config |
 | `reflbo/<id>/cmd/<name>` | in | 1, not retained, persistent session | Command value (§12.4) |
 | `reflbo/<id>/action` | out | 0, not retained | A key press: `key_short` … `boot_long` (§12.8) |
-| Mapped field topics (§12.5) | in | subscribed at QoS 1 | Value or JSON |
+| Mapped field topics (§12.5) | in | subscribed at QoS 0 (as built, M8: no backlog in the persistent session; a re-subscribe brings the retained values again) | Value or JSON |
 
 State example:
 

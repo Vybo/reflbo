@@ -347,6 +347,30 @@ static void test_the_sync_error_names_the_failed_steps(void)
     TEST_ASSERT_EQUAL_STRING("pc", out); /* no detail: the step alone */
 }
 
+/* The state at its largest (M8 review): a preset name of 23 control characters, which cJSON writes in 6 bytes each, the
+ * longest sync_error and firmware version, every value at its widest. It must fit: a state cut short goes out retained
+ * and HA reads none of it. */
+static void test_the_largest_state_fits(void)
+{
+    char name[24], id[16], error[HA_SYNC_ERROR_LEN], fw[32];
+    memset(name, 0x01, sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    memset(id, 'p', sizeof(id) - 1);
+    id[sizeof(id) - 1] = '\0';
+    memset(error, 'e', sizeof(error) - 1);
+    error[sizeof(error) - 1] = '\0';
+    memset(fw, 'v', sizeof(fw) - 1);
+    fw[sizeof(fw) - 1] = '\0';
+    ha_state_t st = { .has_temp = true, .temp_c100 = -12345, .has_hum = true, .hum_pct100 = 10000, .has_battery = true,
+                      .bat_pct = 100, .bat_mv = 4199, .charging = "discharging", .has_rssi = true, .rssi = -100,
+                      .preset_id = id, .preset_name = name, .last_sync = 4000000000u, .sync_problem = true,
+                      .sync_error = error, .last_ok_sync = 4000000000u, .next_sync = 4000000000u, .fw = fw,
+                      .uptime_s = 4000000000u };
+    static char out[HA_STATE_MAX];
+    size_t n = ha_state_json(&st, out, sizeof(out));
+    TEST_ASSERT_TRUE_MESSAGE(n > 0, "the largest state doesn't fit HA_STATE_MAX");
+}
+
 /* spec §12.3: twice the expected interval plus 10 min; none without one (manual mode). */
 static void test_expire_after(void)
 {
@@ -483,6 +507,7 @@ int main(void)
     RUN_TEST(test_deep_payloads_are_refused);
     RUN_TEST(test_the_state_json);
     RUN_TEST(test_the_sync_error_names_the_failed_steps);
+    RUN_TEST(test_the_largest_state_fits);
     RUN_TEST(test_expire_after);
     RUN_TEST(test_discovery_matches_its_golden);
     RUN_TEST(test_the_hash_follows_what_discovery_says);

@@ -48,9 +48,8 @@ static int64_t s_resubscribe_ms;
 static bool s_state_now;         /* a command changed the state: it goes out at once (spec §12.4) */
 EXT_RAM_BSS_ATTR static char s_published[HA_STATE_MAX]; /* the last state that went out, its uptime left out */
 
-/* The values and the message through deep sleep (spec §12.5): RTC FAST memory, kept powered as the heap
- * may use it (CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP), since the snapshot fills RTC SLOW. */
-/* In RTC slow memory, which the solar state left for RTC FAST (spec §6, M8); its own seal (ha_store_seal()). */
+/* The values and the message through deep sleep (spec §12.5): in RTC slow memory, which the solar state left for RTC
+ * FAST (spec §6, M8); its own seal (ha_store_seal()). */
 static RTC_DATA_ATTR ha_store_t s_store;
 _Static_assert(sizeof(ha_store_t) <= 4096, "the MQTT values' RTC block is at most 4 KB");
 EXT_RAM_BSS_ATTR static ha_fields_t s_fields; /* the mappings, read once a boot when something needs them */
@@ -240,7 +239,10 @@ static void fill_payloads(void *arg)
     ha_payloads_t *out = arg;
     ha_state_t state;
     build_state(&state);
-    ha_state_json(&state, out->state, sizeof(out->state));
+    if (ha_state_json(&state, out->state, sizeof(out->state)) == 0) { /* cut short, HA would read none of it */
+        ESP_LOGE(TAG, "the state doesn't fit: left out");
+        out->state[0] = '\0';
+    }
     const ui_presets_t *p = app_presets();
     const char *names[UI_PRESET_MAX];
     for (int i = 0; i < p->count; i++) {
@@ -409,6 +411,19 @@ static void drain_values(void *arg)
     }
 }
 
+/* Values staged with no drain on its way, its post having failed (a busy app queue): the caller takes them, as no
+ * value may come to try again before the session ends (M8 review). */
+static bool staged_waiting(void)
+{
+    if (s_stage_lock == NULL) {
+        return false; /* the client never started: nothing staged */
+    }
+    xSemaphoreTake(s_stage_lock, portMAX_DELAY);
+    bool waiting = s_staged_count > 0 && !s_drain_posted;
+    xSemaphoreGive(s_stage_lock);
+    return waiting;
+}
+
 static void on_value(const char *key, const ha_value_t *v)
 {
     xSemaphoreTake(s_stage_lock, portMAX_DELAY);
@@ -483,6 +498,9 @@ esp_err_t app_mqtt_sync_step(const sync_report_t *so_far, int budget_ms, char *d
     s_so_far = so_far;
     esp_err_t err = ha_mqtt_session(&s_conn, budget_ms, detail, size);
     s_so_far = NULL;
+    if (staged_waiting()) {
+        app_execute(drain_values, NULL); /* before the board sleeps with them */
+    }
     return err;
 }
 
@@ -490,6 +508,9 @@ esp_err_t app_mqtt_sync_step(const sync_report_t *so_far, int budget_ms, char *d
  * most every 30 s, at once after a command, and every 5 min, with the retained values again. */
 void app_mqtt_tick(void)
 {
+    if (staged_waiting()) {
+        drain_values(NULL); /* sync mode `always`: a value whose drain couldn't be posted */
+    }
     bool want = app_mqtt_on() && app_sync_lan_ui();
     if (want && !s_keeping) {
         start();
@@ -541,8 +562,11 @@ void app_mqtt_tick(void)
     ha_state_json(&still, same, sizeof(same));
     bool changed = strcmp(same, s_published) != 0;
     if (s_state_now || ha_state_due(changed, s_published_ms < 0 ? -1 : (now - s_published_ms) / 1000)) {
-        ha_state_json(&state, json, sizeof(json));
-        ha_mqtt_publish_state(json);
+        if (ha_state_json(&state, json, sizeof(json)) > 0) {
+            ha_mqtt_publish_state(json);
+        } else {
+            ESP_LOGE(TAG, "the state doesn't fit: left out");
+        }
         memcpy(s_published, same, sizeof(s_published));
         s_published_ms = now;
         s_state_now = false;

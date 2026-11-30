@@ -22,10 +22,10 @@
 
 static const char *TAG = "ha_mqtt";
 
-#define TASK_STACK 4096
+#define TASK_STACK 6144 /* esp-mqtt's init, start, stop and NVS on top of the session (M8 review): measure with `tasks` */
 #define TASK_PRIORITY 3 /* below netmgr (4) and the app (5), as the sync's task */
 #define QUEUE_DEPTH 8
-#define MQTT_TASK_STACK 6144 /* the values' JSON parses on it */
+#define MQTT_TASK_STACK 8192 /* the values' JSON parses on it, 16 levels deep (M8 review): measure with `tasks` */
 #define MQTT_TASK_PRIORITY 3
 #define MQTT_BUFFER 4096 /* a mapped payload longer than this is ignored */
 #define KEEPALIVE_S 60
@@ -46,6 +46,7 @@ typedef struct {
     ha_conn_t *conn; /* a copy, freed by the task */
     char *text;
     int budget_ms;
+    int64_t posted_ms; /* REQ_SESSION: when the caller posted it, its wait's start */
 } req_t;
 
 static ha_hooks_t s_hooks;
@@ -98,11 +99,20 @@ static void set_detail(char *to, const char *text)
     xSemaphoreGive(s_lock);
 }
 
+/* A connection's copy, the password wiped before its memory goes back (M8 review). */
+static void free_conn(ha_conn_t *c)
+{
+    if (c != NULL) {
+        memset(c, 0, sizeof(*c));
+        free(c);
+    }
+}
+
 static bool post(const req_t *r)
 {
     if (!s_started || xQueueSend(s_queue, r, pdMS_TO_TICKS(100)) != pdTRUE) {
         ESP_LOGW(TAG, "%s: request %d dropped", s_started ? "queue full" : "not started", r->type);
-        free(r->conn);
+        free_conn(r->conn);
         free(r->text);
         return false;
     }
@@ -389,7 +399,7 @@ static bool publish_payloads(int64_t end_ms)
     }
     char topic[HA_TOPIC_MAX];
     ha_topic(topic, sizeof(topic), s_conn.id, "state");
-    ok = ok && publish_qos1(topic, s_payloads.state, end_ms);
+    ok = ok && (s_payloads.state[0] == '\0' || publish_qos1(topic, s_payloads.state, end_ms)); /* "": it didn't fit */
     wait_acks(&s_pubacks, 0, end_ms);
     ok = ok && atomic_load(&s_pubacks) <= 0;
     atomic_store(&s_pubacks, 0);
@@ -468,10 +478,21 @@ static void test(const ha_conn_t *c)
 static void handle(req_t *r)
 {
     switch (r->type) {
-    case REQ_SESSION:
-        run_session(r->conn, r->budget_ms);
+    case REQ_SESSION: {
+        /* the budget runs from the post, as the caller's wait does: a session queued behind a test or a subscription
+         * ends within it (M8 review) */
+        int left = r->budget_ms - (int)(now_ms() - r->posted_ms);
+        if (left > 0) {
+            run_session(r->conn, left);
+        } else {
+            s_session.result = ESP_FAIL;
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            snprintf(s_session.detail, sizeof(s_session.detail), "busy");
+            xSemaphoreGive(s_lock);
+        }
         xSemaphoreGive(s_session.done);
         break;
+    }
     case REQ_KEEP:
         keep(r->conn);
         break;
@@ -519,7 +540,7 @@ static void handle(req_t *r)
         }
         break;
     }
-    free(r->conn);
+    free_conn(r->conn);
     free(r->text);
 }
 
@@ -603,7 +624,7 @@ esp_err_t ha_mqtt_session(const ha_conn_t *c, int budget_ms, char *detail, size_
         return ESP_ERR_NO_MEM;
     }
     xSemaphoreTake(s_session.done, 0); /* a late answer to an earlier session */
-    if (!post(&(req_t){ .type = REQ_SESSION, .conn = conn, .budget_ms = budget_ms })) {
+    if (!post(&(req_t){ .type = REQ_SESSION, .conn = conn, .budget_ms = budget_ms, .posted_ms = now_ms() })) {
         snprintf(detail, size, "busy");
         return ESP_FAIL;
     }

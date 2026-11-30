@@ -20,7 +20,6 @@
 
 #define HA_DETAIL_LEN 24 /* why a session failed: "no broker", "refused: login" */
 #define HA_PASS_LEN 64
-#define HA_STATE_MAX 512
 
 typedef struct {
     char id[16]; /* reflbo-XXXX: the client id, and the node of every topic */

@@ -16,6 +16,7 @@
 #define HA_PAYLOAD_MAX 3072 /* the largest payload it builds: the select's config, 16 names of control characters */
 #define HA_TEXT_LEN 48     /* a text value, up to 47 bytes */
 #define HA_MESSAGE_LEN 97  /* the message, up to 96 bytes (spec §12.7) */
+#define HA_STATE_MAX 768   /* the state's JSON at its largest, about 570 bytes (test_the_largest_state_fits) */
 
 /* "reflbo/<id>/<leaf>": the state, the action, the commands. */
 void ha_topic(char *out, size_t size, const char *id, const char *leaf);

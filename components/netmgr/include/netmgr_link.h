@@ -5,7 +5,8 @@
 
 /* What a station disconnection means (spec §10.1). Pure C, host-buildable. */
 
-#define NETMGR_REASON_ASSOC_LEAVE 8 /* WIFI_REASON_ASSOC_LEAVE: our own esp_wifi_disconnect() */
+#define NETMGR_REASON_ASSOC_LEAVE 8  /* WIFI_REASON_ASSOC_LEAVE: our own esp_wifi_disconnect() */
+#define NETMGR_REASON_STA_LEAVING 36 /* WIFI_REASON_STA_LEAVING: the same, before the link was up */
 
 typedef enum {
     NETMGR_DISC_IGNORE,    /* a link we dropped ourselves, or no network was joined */

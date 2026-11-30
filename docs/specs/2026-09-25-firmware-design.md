@@ -849,7 +849,7 @@ Optimisation candidates (evaluated at M2/M5, not features): LPM frame rate, CPU 
 ### 10.1 Wi-Fi manager
 
 - **Saved networks.** Up to 5 SSID/password pairs in NVS. They are tried in order of last success, 8 s per attempt.
-- **Fast connect.** BSSID and channel are cached in NVS, written only when they change, so frequent syncs don't wear the flash. A try with the cached BSSID that fails is repeated with a scan, as the router may have moved.
+- **Fast connect.** BSSID and channel are cached in NVS, written only when they change, so frequent syncs don't wear the flash. A try with the cached BSSID that fails is repeated with a scan, as the router may have moved. Our own disconnects never fail an attempt: the driver reports them as `ASSOC_LEAVE` (8), or `STA_LEAVING` (36) for a link not yet up. Until 2026-11-30 only the first was known, so the leaving event of the failed cached try cut the scan short and a board whose router changed its BSSID never joined again (the owner's router went from `9e:41:…` to `9a:41:…` on channel 11 around 2026-11-20). A failed attempt logs the driver's reason.
 - **Hostname.** mDNS `reflbo-XXXX.local`, advertising `_http._tcp`.
 - **AP.**
   - SSID `reflbo-XXXX`, WPA2-PSK with a random 10-character password generated at first boot and kept in NVS.
@@ -1696,3 +1696,4 @@ Owner question, 2026-10-01, after the flight radar; MeteoPlaneRadar shows one to
 | r55 | 2026-10-21 | The licence: GPL-3.0-only with a permission for ESP-IDF's object-only libraries, in place of Apache-2.0 (D8, D46) |
 | r56 | 2026-10-29 | M7 accepted (§18); `stable-m7` is the stable firmware (§12.10) |
 | r57 | 2026-11-23 | The charts' history takes PSRAM per series kept, as the T5 fork does (its DT18); `tasks` lists each task's core (§5.3) |
+| r58 | 2026-11-30 | A join's scan after a failed cached try is no longer cut short by our own leaving event (§10.1) |

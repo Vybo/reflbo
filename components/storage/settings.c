@@ -230,7 +230,13 @@ static const char *const k_solar_sources[] = { [SETTINGS_SOLAR_OFF] = "off", [SE
                                                [SETTINGS_SOLAR_FORECAST_SOLAR] = "forecast-solar",
                                                [SETTINGS_SOLAR_SOLCAST] = "solcast" };
 static const char *const k_energy_sources[] = { [SETTINGS_ENERGY_OFF] = "off", [SETTINGS_ENERGY_SOLAX] = "solax",
-                                                [SETTINGS_ENERGY_SOLAX_DEV] = "solax-dev" };
+                                                [SETTINGS_ENERGY_SOLAX_DEV] = "solax-dev",
+                                                [SETTINGS_ENERGY_MQTT] = "mqtt" };
+static const char *const k_energy_mqtt[SETTINGS_EM_COUNT] = { "pv",    "grid",    "load",     "battery",
+                                                              "soc",   "yield",   "to_grid",  "from_grid" };
+static const char *const k_grid_signs[] = { "import", "export" };
+static const char *const k_battery_signs[] = { "charge", "discharge" };
+static const char *const k_totals[] = { "today", "lifetime" };
 static const char *const k_regions[] = { [SETTINGS_REGION_EU] = "eu", [SETTINGS_REGION_CN] = "cn",
                                          [SETTINGS_REGION_IN] = "in" };
 static const char *const k_batteries[] = { [SETTINGS_BATTERY_AUTO] = "auto", [SETTINGS_BATTERY_ON] = "on",
@@ -262,6 +268,13 @@ static void read_steps(const cJSON *steps, settings_t *out)
     }
 }
 
+/* A mapping's key (spec §12.5): 1-23 of a-z, 0-9 and _, as ha_key_valid() has it. */
+static bool mapping_key(const char *s)
+{
+    size_t n = strlen(s);
+    return n > 0 && n < SETTINGS_MQTT_KEY_LEN && strspn(s, "abcdefghijklmnopqrstuvwxyz0123456789_") == n;
+}
+
 static void read_solar(const cJSON *solar, const cJSON *energy, settings_t *out)
 {
     out->solar_source = choice(child(solar, "source"), k_solar_sources,
@@ -287,7 +300,71 @@ static void read_solar(const cJSON *solar, const cJSON *energy, settings_t *out)
     out->energy_battery = choice(child(energy, "battery"), k_batteries, sizeof(k_batteries) / sizeof(k_batteries[0]),
                                  out->energy_battery);
     out->energy_region = choice(child(energy, "region"), k_regions, sizeof(k_regions) / sizeof(k_regions[0]),
-                                SETTINGS_REGION_EU);
+                                out->energy_region);
+    const cJSON *mqtt = child(energy, "mqtt"); /* D40: each value on its own; a key that isn't one keeps the last */
+    for (int i = 0; i < SETTINGS_EM_COUNT; i++) {
+        const cJSON *key = child(mqtt, k_energy_mqtt[i]);
+        if (cJSON_IsString(key) && (key->valuestring[0] == '\0' || mapping_key(key->valuestring))) {
+            snprintf(out->energy_mqtt[i], sizeof(out->energy_mqtt[i]), "%s", key->valuestring);
+        }
+    }
+    out->energy_grid_export = choice(child(mqtt, "grid_sign"), k_grid_signs, 2, out->energy_grid_export) == 1;
+    out->energy_bat_discharge = choice(child(mqtt, "battery_sign"), k_battery_signs, 2, out->energy_bat_discharge) == 1;
+    out->energy_lifetime = choice(child(mqtt, "totals"), k_totals, 2, out->energy_lifetime) == 1;
+}
+
+/* Text without control characters (UTF-8 is fine): what a broker takes as a user name. */
+static bool printable(const char *s)
+{
+    for (; *s != '\0'; s++) {
+        if ((unsigned char)*s < ' ' || *s == 0x7F) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* mqtt.discovery_prefix: 1-31 bytes of printable ASCII without wildcards, a leading or trailing "/". */
+static bool topic_prefix(const char *s)
+{
+    size_t n = strlen(s);
+    if (n == 0 || n >= SETTINGS_MQTT_PREFIX_LEN || s[0] == '/' || s[n - 1] == '/') {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] <= ' ' || s[i] > '~' || s[i] == '+' || s[i] == '#') {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* mqtt.* (spec §12.1, §14.3): each value on its own; "" empties the host and the user. */
+static void read_mqtt(const cJSON *mqtt, settings_t *out)
+{
+    read_bool(mqtt, "enabled", &out->mqtt_enabled);
+    read_bool(mqtt, "discovery", &out->mqtt_discovery);
+    const cJSON *host = child(mqtt, "host"), *user = child(mqtt, "user"), *prefix = child(mqtt, "discovery_prefix");
+    if (cJSON_IsString(host) && (host->valuestring[0] == '\0' || host_name(host->valuestring))) {
+        snprintf(out->mqtt_host, sizeof(out->mqtt_host), "%s", host->valuestring);
+    }
+    if (cJSON_IsString(user) && strlen(user->valuestring) < sizeof(out->mqtt_user) && printable(user->valuestring)) {
+        snprintf(out->mqtt_user, sizeof(out->mqtt_user), "%s", user->valuestring);
+    }
+    if (cJSON_IsString(prefix) && topic_prefix(prefix->valuestring)) {
+        snprintf(out->mqtt_prefix, sizeof(out->mqtt_prefix), "%s", prefix->valuestring);
+    }
+    out->mqtt_port = (uint16_t)read_scaled(mqtt, "port", out->mqtt_port, 1, 1, 65535);
+}
+
+void settings_mqtt_defaults(settings_t *out)
+{
+    out->mqtt_enabled = false;
+    out->mqtt_host[0] = '\0';
+    out->mqtt_port = 1883;
+    out->mqtt_user[0] = '\0';
+    out->mqtt_discovery = true;
+    snprintf(out->mqtt_prefix, sizeof(out->mqtt_prefix), "%s", "homeassistant");
 }
 
 void settings_solar_defaults(settings_t *out)
@@ -302,6 +379,10 @@ void settings_solar_defaults(settings_t *out)
     out->energy_source = SETTINGS_ENERGY_OFF;
     out->energy_battery = SETTINGS_BATTERY_AUTO;
     out->energy_region = SETTINGS_REGION_EU;
+    memset(out->energy_mqtt, 0, sizeof(out->energy_mqtt)); /* D40: nothing mapped, + import, + charging, today's */
+    out->energy_grid_export = false;
+    out->energy_bat_discharge = false;
+    out->energy_lifetime = false;
 }
 
 void settings_pc_defaults(settings_t *out)
@@ -362,6 +443,10 @@ bool settings_check_solar(const settings_t *s, bool fs_key_set, char *err, size_
 {
     if (s->solar_source == SETTINGS_SOLAR_FORECAST_SOLAR && s->solar_plane_count > 1 && !fs_key_set) {
         return fail(err, err_size, "a second plane needs a Forecast.Solar key");
+    }
+    if (s->energy_source == SETTINGS_ENERGY_MQTT &&
+        (s->energy_mqtt[SETTINGS_EM_PV][0] == '\0' || s->energy_mqtt[SETTINGS_EM_GRID][0] == '\0')) {
+        return fail(err, err_size, "the house's energy from MQTT needs its solar and grid values");
     }
     return true;
 }
@@ -480,6 +565,7 @@ bool settings_from_json(const char *json, const settings_t *defaults, settings_t
     }
     read_solar(child(root, "solar"), child(root, "energy"), out);
     read_pc(child(root, "pc"), out);
+    read_mqtt(child(root, "mqtt"), out);
     cJSON_Delete(root);
     return true;
 }
@@ -617,7 +703,7 @@ size_t settings_to_json(const settings_t *s, const char *base_json, char *out, s
     put(solar, "losses_pct", cJSON_CreateNumber(s->solar_losses_pct));
     put(solar, "inverter_kw", cJSON_CreateNumber(s->solar_inverter_kw_e2 / 100.0));
     cJSON *energy = object_at(root, "energy");
-    uint8_t energy_source = s->energy_source <= SETTINGS_ENERGY_SOLAX_DEV ? s->energy_source : 0;
+    uint8_t energy_source = s->energy_source <= SETTINGS_ENERGY_MQTT ? s->energy_source : 0;
     uint8_t energy_battery = s->energy_battery <= SETTINGS_BATTERY_OFF ? s->energy_battery : 0;
     uint8_t energy_region = s->energy_region <= SETTINGS_REGION_IN ? s->energy_region : 0;
     put(energy, "source", cJSON_CreateString(k_energy_sources[energy_source]));
@@ -630,6 +716,21 @@ size_t settings_to_json(const settings_t *s, const char *base_json, char *out, s
     put(pc, "interval_ms", cJSON_CreateNumber(s->pc_interval_ms));
     put(pc, "auto_always", cJSON_CreateBool(s->pc_auto_always));
     put(pc, "preset", cJSON_CreateString(s->pc_preset));
+    cJSON *energy_mqtt = object_at(energy, "mqtt");
+    for (int i = 0; i < SETTINGS_EM_COUNT; i++) {
+        put(energy_mqtt, k_energy_mqtt[i], cJSON_CreateString(s->energy_mqtt[i]));
+    }
+    put(energy_mqtt, "grid_sign", cJSON_CreateString(k_grid_signs[s->energy_grid_export]));
+    put(energy_mqtt, "battery_sign", cJSON_CreateString(k_battery_signs[s->energy_bat_discharge]));
+    put(energy_mqtt, "totals", cJSON_CreateString(k_totals[s->energy_lifetime]));
+    cJSON *mqtt = object_at(root, "mqtt");
+    put(mqtt, "enabled", cJSON_CreateBool(s->mqtt_enabled));
+    put(mqtt, "host", cJSON_CreateString(s->mqtt_host));
+    put(mqtt, "port", cJSON_CreateNumber(s->mqtt_port));
+    put(mqtt, "user", cJSON_CreateString(s->mqtt_user));
+    put(mqtt, "discovery", cJSON_CreateBool(s->mqtt_discovery));
+    put(mqtt, "discovery_prefix", cJSON_CreateString(s->mqtt_prefix));
+    cJSON_DeleteItemFromObjectCaseSensitive(mqtt, "password"); /* a secret, in NVS (spec §12.1) */
     bool ok = size > 0 && cJSON_PrintPreallocated(root, out, (int)size, true);
     cJSON_Delete(root);
     return ok ? strlen(out) : 0;
@@ -686,6 +787,7 @@ static const char *const k_secret_keys[SETTINGS_SECRET_COUNT] = {
     "fs_key", "solcast_key", "solcast_site1", "solcast_site2", "solax_token", "solax_sn",
     "solax_client_id", "solax_secret", /* NVS keys have 15 characters at most */
     "pc_token",                        /* M7 (spec §14.2) */
+    "mqtt_pass",
 };
 
 const char *settings_secret_key(settings_secret_t secret)
@@ -693,9 +795,12 @@ const char *settings_secret_key(settings_secret_t secret)
     return (unsigned)secret < SETTINGS_SECRET_COUNT ? k_secret_keys[secret] : "";
 }
 
-/* Letters and digits, and those of `extra`. */
+/* Letters and digits, and those of `extra`; with no `extra`, any text without control characters. */
 static bool plain_text(const char *s, const char *extra)
 {
+    if (extra == NULL) {
+        return printable(s);
+    }
     for (; *s != '\0'; s++) {
         bool letter = (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9');
         if (!letter && strchr(extra, *s) == NULL) {
@@ -755,7 +860,7 @@ static bool take_sites(cJSON *solar, settings_secrets_t *secrets, char *err, siz
     return ok;
 }
 
-/* The keys of every "solar", "energy" and "pc" object, and the flags a GET adds ("keys"), out of `root`. */
+/* The keys of every "solar", "energy", "pc" and "mqtt" object, and the flags a GET adds ("keys"), out of `root`. */
 static bool take_all(cJSON *root, settings_secrets_t *secrets, char *err, size_t err_size)
 {
     static const char k_alnum[] = "letters and digits only";
@@ -765,7 +870,8 @@ static bool take_all(cJSON *root, settings_secrets_t *secrets, char *err, size_t
         bool solar = c->string != NULL && strcmp(c->string, "solar") == 0;
         bool energy = c->string != NULL && strcmp(c->string, "energy") == 0;
         bool pc = c->string != NULL && strcmp(c->string, "pc") == 0;
-        if (!cJSON_IsObject(c) || !(solar || energy || pc)) {
+        bool mqtt = c->string != NULL && strcmp(c->string, "mqtt") == 0;
+        if (!cJSON_IsObject(c) || !(solar || energy || pc || mqtt)) {
             continue;
         }
         for (cJSON *flags; (flags = cJSON_DetachItemFromObjectCaseSensitive(c, "keys")) != NULL;) {
@@ -774,6 +880,11 @@ static bool take_all(cJSON *root, settings_secrets_t *secrets, char *err, size_t
         if (pc) { /* the PC app's token, as typed: groups of five with dashes or spaces (spec §12a.1) */
             ok = take(c, "token", "pc.token", "- ", "letters, digits, - and spaces only", secrets,
                       SETTINGS_SECRET_PC_TOKEN, err, err_size);
+            continue;
+        }
+        if (mqtt) { /* the broker's password: any characters but control ones */
+            ok = take(c, "password", "mqtt.password", NULL, "no control characters", secrets,
+                      SETTINGS_SECRET_MQTT_PASS, err, err_size);
             continue;
         }
         ok = solar ? take(c, "fs_key", "solar.fs_key", "", k_alnum, secrets, SETTINGS_SECRET_FS_KEY, err, err_size) &&

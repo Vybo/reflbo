@@ -58,6 +58,7 @@ static void default_settings(settings_t *out)
     };
     settings_sync_defaults(out);
     settings_radar_defaults(out);
+    settings_mqtt_defaults(out);
     settings_solar_defaults(out);
     settings_pc_defaults(out); /* M7 */
     snprintf(out->place, sizeof(out->place), "%s", CONFIG_REFLBO_LOCATION_NAME);
@@ -226,10 +227,11 @@ void app_ui_context(ui_context_t *ctx)
                            .fahrenheit = s.settings.fahrenheit,
                            .web_session = (app_config_active() || app_sync_lan_ui()) && webui_session_active(),
                            .lat_e4 = s.settings.lat_e4, .lon_e4 = s.settings.lon_e4,
-                           .sync = app_sync_running()  ? UI_SYNC_RUNNING
-                                   : app_sync_failed() ? UI_SYNC_FAILED
-                                                       : UI_SYNC_IDLE,
-                           .sync_ok_at = app_sync_ok_at() };
+                           .sync = app_sync_running()       ? UI_SYNC_RUNNING
+                                   : app_sync_mark_failed() ? UI_SYNC_FAILED
+                                                            : UI_SYNC_IDLE,
+                           .sync_ok_at = app_sync_ok_at(),
+                           .mqtt_failed = app_mqtt_failed() };
     if (app_sync_holds_wifi() && !app_config_active()) { /* spec §5.2: sync mode `always` */
         netmgr_status_t ns;
         netmgr_status(&ns);
@@ -243,6 +245,8 @@ void app_ui_context(ui_context_t *ctx)
     ctx->pc = app_pc_ui();
     ctx->history = app_pc_history();
     ctx->now_ms = (uint32_t)app_uptime_ms();
+    ctx->mqtt = app_mqtt_store(); /* M8: the MQTT fields' values and the message */
+    ctx->mqtt_keys = &s_presets.mqtt;
 }
 
 void app_ui_render(void)
@@ -272,6 +276,9 @@ void app_ui_render(void)
         ui_titles_t titles; /* the preset's own (spec §5.4, D42) */
         ui_presets_titles(&s_presets, s_presets.active, &titles);
         ui_draw_dashboard(fb, &ctx, &s_presets.presets[s_presets.active], &titles);
+        if (!app_config_active()) { /* spec §12.7: not in config mode, even on its dashboard (D20) */
+            ui_draw_message_banner(fb, &ctx);
+        }
     }
     if (app_ui_toast_active()) {
         ui_draw_toast(fb, s_toast);
@@ -731,7 +738,7 @@ static void settings_changed(void)
 
 esp_err_t app_ui_replace_settings(const char *json, char *err, size_t err_size)
 {
-    static settings_t parsed;
+    EXT_RAM_BSS_ATTR static settings_t parsed, before;
     if (!settings_from_json(json, &s.settings, &parsed, err, err_size)) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -741,7 +748,9 @@ esp_err_t app_ui_replace_settings(const char *json, char *err, size_t err_size)
         return ESP_ERR_INVALID_SIZE;
     }
     settings_replaced(&parsed, &s.settings); /* a page that turns `always` on: BOOT double returns */
+    before = s.settings;
     s.settings = parsed;
+    app_mqtt_settings_changed(&before);
     memcpy(s_settings_base, json, n + 1); /* keys this firmware doesn't know stay, as in the file */
     esp_err_t e = app_ui_save_settings();
     settings_changed();

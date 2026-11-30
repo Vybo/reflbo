@@ -55,6 +55,7 @@ static const ui_field_info_t k_fields[UI_FIELD_COUNT] = {
     [UI_FIELD_EN_SELF] = { "energy.self", UI_FK_NUMBER, LS_EN_SELF, -1 },
     [UI_FIELD_PV_CHART] = { "pv.chart", UI_FK_CHART, LS_PV_CHART, -1 },
     [UI_FIELD_EN_FLOW] = { "energy.flow", UI_FK_FLOW, LS_EN_FLOW, -1 },
+    [UI_FIELD_HA_MESSAGE] = { "ha.message", UI_FK_TEXT, LS_MESSAGE, -1 },
 };
 
 static const ui_field_info_t k_pc_info = { "pc", UI_FK_NUMBER, LS_PC, -1 }; /* M7: the label is the PC app's */
@@ -80,12 +81,17 @@ ui_field_id_t ui_field_by_name(const char *id)
     return UI_FIELD_NONE;
 }
 
-size_t ui_field_name(const char (*pc_ids)[PC_ID_LEN], ui_field_id_t field, char *out, size_t size)
+size_t ui_field_name(const char (*pc_ids)[PC_ID_LEN], const ui_mqtt_keys_t *mqtt_keys, ui_field_id_t field, char *out,
+                     size_t size)
 {
     int n;
     if (ui_field_is_pc(field)) {
         const char *id = pc_ids != NULL ? pc_ids[field - UI_FIELD_PC_FIRST] : "";
         n = id[0] ? snprintf(out, size, "pc.%s", id) : snprintf(out, size, "%s", "");
+    } else if (ui_field_is_mqtt(field)) {
+        int k = (int)field - UI_FIELD_MQTT;
+        n = mqtt_keys != NULL && k < mqtt_keys->count ? snprintf(out, size, "mqtt.%s", mqtt_keys->key[k])
+                                                      : snprintf(out, size, "%s", "");
     } else {
         const ui_field_info_t *info = ui_field_info(field);
         n = snprintf(out, size, "%s", info != NULL ? info->id : "");
@@ -95,8 +101,16 @@ size_t ui_field_name(const char (*pc_ids)[PC_ID_LEN], ui_field_id_t field, char 
 
 bool ui_field_numeric(ui_field_id_t field)
 {
+    if (ui_field_is_mqtt(field)) {
+        return true; /* its mapping may be a number: the value drawn decides (ui_value_numeric()) */
+    }
     const ui_field_info_t *info = ui_field_info(field);
     return info != NULL && (info->kind == UI_FK_NUMBER || info->kind == UI_FK_BATTERY || info->kind == UI_FK_LEVEL);
+}
+
+bool ui_value_numeric(const ui_value_t *v)
+{
+    return v->kind == UI_FK_NUMBER || v->kind == UI_FK_BATTERY || v->kind == UI_FK_LEVEL;
 }
 
 static int trend_sign(int32_t trend, int32_t threshold)
@@ -249,10 +263,67 @@ static void resolve_clock(const ui_context_t *ctx, ui_field_id_t field, ui_value
     }
 }
 
+void ui_mqtt_value(const ui_context_t *ctx, int i, ui_value_t *out)
+{
+    const ha_entry_t *e = &ctx->mqtt->entry[i];
+    out->kind = e->kind == HA_KIND_NUMBER ? UI_FK_NUMBER : UI_FK_TEXT; /* a time draws as words do (D40) */
+    out->label = e->label;
+    ha_freshness_t fresh = ha_store_freshness(ctx->mqtt, i, ctx->now);
+    if (fresh == HA_MISSING) {
+        return;
+    }
+    out->state = fresh == HA_STALE ? UI_VALUE_STALE : UI_VALUE_FRESH;
+    out->age_s = (uint32_t)ctx->now > e->updated ? (uint32_t)ctx->now - e->updated : 0;
+    if (e->kind == HA_KIND_TEXT) {
+        snprintf(out->text, sizeof(out->text), "%s", e->text);
+        return;
+    }
+    if (e->kind == HA_KIND_TIME) {
+        ui_when_text(ctx, (time_t)e->time, e->date_only, out->text, sizeof(out->text));
+        return;
+    }
+    lang_format_decimal(ctx->lang, e->number, e->decimals, out->text, sizeof(out->text));
+    if (e->decimals > 0) { /* the whole number, for a slot too narrow for the decimals (spec §5.3) */
+        int64_t scale = e->decimals == 1 ? 10 : e->decimals == 2 ? 100 : 1000; /* 64 bits: no overflow */
+        int64_t whole = ((int64_t)e->number + (e->number >= 0 ? scale / 2 : -scale / 2)) / scale;
+        lang_format_decimal(ctx->lang, (long)whole, 0, out->short_text, sizeof(out->short_text));
+    }
+    snprintf(out->unit, sizeof(out->unit), "%s", e->unit);
+}
+
+/* ha.message (spec §12.7): the latest message until it is replaced or cleared, stale after 24 h. */
+static void resolve_message(const ui_context_t *ctx, ui_value_t *out)
+{
+    ha_freshness_t fresh = ctx->mqtt != NULL ? ha_store_message_freshness(ctx->mqtt, ctx->now) : HA_MISSING;
+    if (fresh == HA_MISSING) {
+        return;
+    }
+    out->state = fresh == HA_STALE ? UI_VALUE_STALE : UI_VALUE_FRESH;
+    out->age_s = (uint32_t)ctx->now > ctx->mqtt->message_at ? (uint32_t)ctx->now - ctx->mqtt->message_at : 0;
+    snprintf(out->text, sizeof(out->text), "%s", ctx->mqtt->message);
+}
+
+/* mqtt.<key> (spec §12.5): the mapping that names the key; a key no mapping names, or no store, is no
+ * field at all, so its slot stays empty. */
+static void resolve_mqtt(const ui_context_t *ctx, int k, ui_value_t *out)
+{
+    const ui_mqtt_keys_t *keys = ctx->mqtt_keys;
+    int i = ctx->mqtt != NULL && keys != NULL && k < keys->count ? ha_store_find(ctx->mqtt, keys->key[k]) : -1;
+    if (i < 0) {
+        out->field = UI_FIELD_NONE;
+        return;
+    }
+    ui_mqtt_value(ctx, i, out);
+}
+
 void ui_resolve(const ui_context_t *ctx, ui_field_id_t field, ui_value_t *out)
 {
     memset(out, 0, sizeof(*out));
     out->field = field;
+    if (ui_field_is_mqtt(field)) {
+        resolve_mqtt(ctx, field - UI_FIELD_MQTT, out);
+        return;
+    }
     const ui_field_info_t *info = ui_field_info(field);
     if (info == NULL) {
         return;
@@ -261,6 +332,8 @@ void ui_resolve(const ui_context_t *ctx, ui_field_id_t field, ui_value_t *out)
     out->label = lang_str(ctx->lang, info->label);
     if (info->ds_field >= 0) {
         resolve_store(ctx, field, out);
+    } else if (field == UI_FIELD_HA_MESSAGE) {
+        resolve_message(ctx, out);
     } else if (!ui_resolve_pc(ctx, field, out) && !ui_resolve_forecast(ctx, field, out) && !ui_resolve_radar(ctx, field, out) &&
                !ui_resolve_solar(ctx, field, out)) {
         resolve_clock(ctx, field, out);

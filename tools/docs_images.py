@@ -47,6 +47,9 @@ SINGLE = {
     "energy": "dash_energy_battery",
     "weather-solar": "dash_weather_solar",
     "pc": "dash_pc_session",
+    "mqtt-grid": "dash_mqtt_grid",  # M8
+    "mqtt-message": "screen_message_long_en",
+    "mqtt-failed": "dash_home_mqtt_failed",
     "pc-asleep": "dash_pc_asleep",
     "classic-visuals": "dash_classic_visuals",
     "split-visuals": "dash_split_visuals",

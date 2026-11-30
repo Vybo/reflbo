@@ -32,6 +32,7 @@ static const char *TAG = "sync";
 #define RADAR_STEP_MS 10000 /* spec §9.3 */
 #define REFRESH_MAX_MS 30000 /* a radar-only refresh, the last hour's 12 frames at most (D28) */
 #define PC_INFO_MS 2000      /* spec §12a.2 */
+#define MQTT_STEP_MS 15000   /* spec §9.3: the MQTT step, last */
 
 static volatile bool s_running;
 static volatile uint8_t s_step = SYNC_STEP_COUNT;
@@ -578,6 +579,27 @@ static void step_energy_dev(void)
     }
 }
 
+/* The house's energy from mapped MQTT values (D40, spec §12.11): built on the app task from what a sync's MQTT
+ * session brought, or for the Solar page's check from what the app has. No request of its own. */
+static void step_energy_mqtt(void)
+{
+    if (s_req.energy_mqtt == NULL) {
+        failed(SYNC_STEP_ENERGY, "MQTT off");
+        return;
+    }
+    if (s_req.kind == SYNC_KIND_SYNC && s_report.result[SYNC_STEP_MQTT] != SYNC_STEP_OK) {
+        failed(SYNC_STEP_ENERGY, "no session");
+        return;
+    }
+    char detail[SYNC_DETAIL_LEN] = "";
+    if (s_req.energy_mqtt(&s_report.energy, detail, sizeof(detail))) {
+        s_report.result[SYNC_STEP_ENERGY] = SYNC_STEP_OK;
+        s_report.energy_local = true; /* the time step's true time may move the clock it was dated by */
+    } else {
+        failed(SYNC_STEP_ENERGY, detail[0] != '\0' ? detail : "no data");
+    }
+}
+
 /* The house's energy (spec §11.6): one reading; its failure shows but doesn't fail the sync. */
 static void step_energy(void)
 {
@@ -588,6 +610,10 @@ static void step_energy(void)
         step_energy_token();
     } else if (s_req.energy.source == SETTINGS_ENERGY_SOLAX_DEV) {
         step_energy_dev();
+    } else if (s_req.energy.source == SETTINGS_ENERGY_MQTT) {
+        if (s_req.kind != SYNC_KIND_SYNC) {
+            step_energy_mqtt(); /* a sync's comes after its MQTT step */
+        }
     } else {
         skipped(SYNC_STEP_ENERGY, "no source");
     }
@@ -627,6 +653,26 @@ static void step_pc(void)
         skipped(SYNC_STEP_PC, detail);
     } else {
         failed(SYNC_STEP_PC, detail);
+    }
+}
+
+/* M8 (spec §9.3, D32): the MQTT session, while MQTT is on; its failure shows but doesn't fail the sync. */
+static void step_mqtt(void)
+{
+    if (s_req.mqtt == NULL) {
+        skipped(SYNC_STEP_MQTT, "off");
+        return;
+    }
+    int budget = sync_budget_ms(esp_timer_get_time(), s_deadline_us, MQTT_STEP_MS);
+    if (budget == 0) {
+        failed(SYNC_STEP_MQTT, "timeout");
+        return;
+    }
+    char detail[SYNC_DETAIL_LEN] = "";
+    if (s_req.mqtt(&s_report, budget, detail, sizeof(detail)) == ESP_OK) {
+        s_report.result[SYNC_STEP_MQTT] = SYNC_STEP_OK;
+    } else {
+        failed(SYNC_STEP_MQTT, detail[0] != '\0' ? detail : "failed");
     }
 }
 
@@ -688,6 +734,12 @@ static void sync_task(void *arg)
         step_energy();
         s_step = SYNC_STEP_PC;
         step_pc();
+        s_step = SYNC_STEP_MQTT; /* last (D41) */
+        step_mqtt();
+        if (s_req.energy.source == SETTINGS_ENERGY_MQTT && (s_req.steps & SETTINGS_STEP_ENERGY)) {
+            s_step = SYNC_STEP_ENERGY; /* D40: from the values the session brought */
+            step_energy_mqtt();
+        }
     } else {
         const char *why = err == ESP_ERR_NOT_FOUND ? "no network saved" : err == ESP_ERR_INVALID_STATE ? "Wi-Fi busy"
                                                                                                     : "not joined";
@@ -742,6 +794,6 @@ sync_step_t sync_step(void)
 const char *sync_step_name(sync_step_t step)
 {
     static const char *const k_names[SYNC_STEP_COUNT] = { "wifi", "time", "weather", "air", "radar", "solar",
-                                                          "energy", "pc" };
+                                                          "energy", "pc",     "mqtt" };
     return (unsigned)step < SYNC_STEP_COUNT ? k_names[step] : "";
 }

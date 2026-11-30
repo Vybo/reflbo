@@ -50,7 +50,7 @@ static void draw_separators(gfx_fb_t *fb, ui_layout_id_t layout)
 static bool draw_visual(gfx_fb_t *fb, gfx_rect_t r, const ui_context_t *ctx, const ui_value_t *v,
                         const ui_visual_t *vis, ui_stale_policy_t policy)
 {
-    if (vis == NULL || vis->as == UI_VIS_VALUE || !ui_field_numeric(v->field) ||
+    if (vis == NULL || vis->as == UI_VIS_VALUE || !ui_field_numeric(v->field) || !ui_value_numeric(v) ||
         !ui_visual_fits((ui_vis_as_t)vis->as, r.w, r.h)) {
         return false;
     }
@@ -64,7 +64,7 @@ static bool draw_visual(gfx_fb_t *fb, gfx_rect_t r, const ui_context_t *ctx, con
     const ui_series_t *series = NULL;
     char name[UI_HIST_NAME_LEN];
     if (vis->as == UI_VIS_CHART && ctx->history != NULL &&
-        ui_field_name(ctx->pc_ids, v->field, name, sizeof(name)) > 0) {
+        ui_field_name(ctx->pc_ids, ctx->mqtt_keys, v->field, name, sizeof(name)) > 0) {
         series = ui_history_find(ctx->history, name);
     }
     ui_visual_draw(fb, r, &shown, vis, series, ctx->now_ms, ctx->lang);
@@ -122,13 +122,12 @@ static gfx_rect_t place_title(gfx_fb_t *fb, gfx_rect_t cell, const ui_value_t *v
 bool ui_draw_titled_cell(gfx_fb_t *fb, gfx_rect_t cell, const ui_context_t *ctx, ui_field_id_t field,
                          ui_stale_policy_t policy, const char *title, bool force)
 {
-    const ui_field_info_t *info = ui_field_info(field);
-    int size = info != NULL ? ui_split_field_size(info->kind, cell.w, cell.h) : -1;
+    ui_value_t v;
+    ui_resolve(ctx, field, &v); /* an MQTT field's kind is its mapping's */
+    int size = v.field != UI_FIELD_NONE ? ui_split_field_size(v.kind, cell.w, cell.h) : -1;
     if (size < 0) {
         return false;
     }
-    ui_value_t v;
-    ui_resolve(ctx, field, &v);
     if (title != NULL && title[0]) {
         v.label = title;
     }
@@ -213,6 +212,9 @@ void ui_draw_dashboard(gfx_fb_t *fb, const ui_context_t *ctx, const ui_preset_t 
         for (int i = 0; i < layout->slot_count; i++) {
             ui_value_t v;
             ui_resolve(&c, (ui_field_id_t)preset->slots[i], &v);
+            if (v.field != UI_FIELD_NONE && !(layout->slots[i].kinds & UI_KIND(v.kind))) {
+                continue; /* an MQTT field whose mapping's kind the slot can't show: empty (spec §12.5) */
+            }
             if (titles != NULL && titles->text[i] != NULL && titles->text[i][0]) {
                 v.label = titles->text[i]; /* the slot's own title (spec §5.2, D42) */
             }

@@ -4,5 +4,5 @@ idf_component_register(SRCS "ui_fields.c" "ui_layout.c" "ui_preset.c" "ui_preset
                             "ui_screens.c" "ui_config.c" "ui_catalog.c" "ui_forecast.c" "ui_radar.c"
                             "ui_flights.c" "ui_split.c" "ui_solar.c" "ui_window.c" "ui_pc.c" "ui_history.c" "ui_visual.c"
                        INCLUDE_DIRS "include"
-                       REQUIRES gfx locale datastore util map radar adsb solar energy pcstats
+                       REQUIRES gfx locale datastore util map radar adsb solar energy pcstats ha_mqtt
                        PRIV_REQUIRES json scheduler weather astro)

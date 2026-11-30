@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "ha_fields.h"
 #include "ui_fields.h"
 #include "ui_preset.h"
 #include "ui_split.h"
@@ -265,7 +266,28 @@ static bool field_named(ui_presets_t *all, const char *preset, const char *name,
     if (strncmp(name, "pc.", 3) == 0 && pc_id_valid(name + 3)) {
         return fail(err, size, "preset \"%s\": the presets name more than %d PC readings", preset, UI_PC_FIELDS);
     }
+    if (strncmp(name, "mqtt.", 5) == 0 && ha_key_valid(name + 5)) {
+        return fail(err, size, "preset \"%s\": at most %d different MQTT fields", preset, UI_MQTT_KEYS);
+    }
     return fail(err, size, "preset \"%s\": unknown field \"%s\"", preset, name);
+}
+
+/* The kinds a field may be: an MQTT field's mapping says a number or a text, so a slot takes one wherever it takes
+ * either (spec §12.5). */
+static uint32_t field_kinds(ui_field_id_t field)
+{
+    return ui_field_is_mqtt(field) ? UI_KIND(UI_FK_NUMBER) | UI_KIND(UI_FK_TEXT) : UI_KIND(ui_field_info(field)->kind);
+}
+
+/* The cell can show the field: an MQTT field as a number or as a text. */
+static bool cell_shows(ui_field_id_t field, gfx_rect_t cell)
+{
+    if (ui_field_is_mqtt(field)) {
+        return ui_split_field_size(UI_FK_NUMBER, cell.w, cell.h) >= 0 ||
+               ui_split_field_size(UI_FK_TEXT, cell.w, cell.h) >= 0;
+    }
+    const ui_field_info_t *info = ui_field_info(field);
+    return info == NULL || ui_split_field_size(info->kind, cell.w, cell.h) >= 0;
 }
 
 static bool parse_slots(const cJSON *slots, const ui_layout_t *layout, ui_presets_t *all, ui_preset_t *out, char *err,
@@ -291,7 +313,7 @@ static bool parse_slots(const cJSON *slots, const ui_layout_t *layout, ui_preset
         if (!field_named(all, out->id, slot->valuestring, &field, err, size)) {
             return false;
         }
-        if (!(layout->slots[index].kinds & UI_KIND(ui_field_info(field)->kind))) {
+        if (!(layout->slots[index].kinds & field_kinds(field))) {
             return fail(err, size, "preset \"%s\": slot %s can't show %s", out->id, slot->string, slot->valuestring);
         }
         out->slots[index] = (uint8_t)field;
@@ -388,9 +410,8 @@ static bool parse_split(const cJSON *split, ui_presets_t *all, int index, char *
                     UI_SPLIT_MIN_H);
     }
     for (int i = 0; i < g.cells; i++) {
-        const ui_field_info_t *info = ui_field_info((ui_field_id_t)out->slots[i]);
-        if (info != NULL && ui_split_field_size(info->kind, g.cell[i].w, g.cell[i].h) < 0) {
-            char name[4 + PC_ID_LEN];
+        if (!cell_shows((ui_field_id_t)out->slots[i], g.cell[i])) {
+            char name[5 + HA_KEY_LEN]; /* "mqtt." and a key, longer than "pc." and an id */
             ui_presets_field_name(all, (ui_field_id_t)out->slots[i], name, sizeof(name));
             return fail(err, size, "preset \"%s\": cell %d (%d×%d) can't show %s", out->id, i + 1, g.cell[i].w,
                         g.cell[i].h, name);
@@ -628,7 +649,7 @@ static cJSON *node_json(const ui_presets_t *all, int index, int *at, int *cell)
     uint8_t node = p->split[(*at)++];
     if ((node & UI_SPLIT_RATIO) == 0) {
         int c = (*cell)++;
-        char name[4 + PC_ID_LEN];
+        char name[5 + HA_KEY_LEN];
         if (ui_presets_field_name(all, (ui_field_id_t)p->slots[c], name, sizeof(name)) > 0) {
             cJSON_AddStringToObject(obj, "field", name);
         }
@@ -679,7 +700,7 @@ static cJSON *preset_json(const ui_presets_t *all, int index)
         cJSON *slots = cJSON_AddObjectToObject(obj, "slots");
         cJSON *titles = NULL;
         for (int i = 0; i < layout->slot_count; i++) {
-            char name[4 + PC_ID_LEN];
+            char name[5 + HA_KEY_LEN];
             if (ui_presets_field_name(all, (ui_field_id_t)p->slots[i], name, sizeof(name)) > 0) {
                 cJSON_AddStringToObject(slots, layout->slots[i].name, name);
             }

@@ -1660,6 +1660,20 @@ test('the MQTT page keeps the saved password unless one is typed', async () => {
   assert.equal(control(main, 'Password').value, '', 'the field empties once saved');
 });
 
+test('the MQTT page takes a password manager\'s 64 characters, up to 127 bytes', async () => {
+  const patches = [];
+  const { ctx, main } = await load(mqttDevice({ patches }));
+  await ctx.mqttPage();
+  control(main, 'Password').value = 'x'.repeat(64);
+  await buttonNamed(main, 'Save broker').click();
+  assert.equal(patches.at(-1).mqtt.password, 'x'.repeat(64));
+  const sent = patches.length;
+  control(main, 'Password').value = 'x'.repeat(128);
+  await buttonNamed(main, 'Save broker').click();
+  assert.equal(patches.length, sent, 'refused before sending');
+  assert.ok(below(main).map(text).some((t) => t.includes('Password: up to 127 bytes.')));
+});
+
 test('the MQTT page can forget the saved password', async () => {
   const patches = [];
   const { ctx, main } = await load(mqttDevice({ patches }));

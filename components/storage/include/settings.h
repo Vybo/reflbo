@@ -211,7 +211,7 @@ typedef enum {
     SETTINGS_SECRET_MQTT_PASS,           /* mqtt.password: the broker's (spec §12.1, D32) */
     SETTINGS_SECRET_COUNT,
 } settings_secret_t;
-#define SETTINGS_SECRET_LEN 64
+#define SETTINGS_SECRET_LEN 128
 
 typedef struct {
     bool given[SETTINGS_SECRET_COUNT];                    /* the patch names it; "" or null clears it */

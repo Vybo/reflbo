@@ -733,8 +733,7 @@ static void test_secrets_the_requests_cannot_carry_are_refused(void)
         { "{\"energy\":{\"solax_token\":\"20\\r\\n20\"}}", "energy.solax_token: letters and digits only" },
         { "{\"energy\":{\"solax_sn\":42}}", "energy.solax_sn: a string" },
         { "{\"pc\":{\"token\":\"ABCDE/FGHIJ\"}}", "pc.token: letters, digits, - and spaces only" },
-        { "{\"energy\":{\"solax_sn\":\"0123456789012345678901234567890123456789012345678901234567890123\"}}",
-          "energy.solax_sn: 63 characters at most" },
+        { "{\"energy\":{\"solax_sn\":\"01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567\"}}", "energy.solax_sn: 127 characters at most" },
     };
     for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
         settings_secrets_t secrets;
@@ -1034,6 +1033,28 @@ static void test_an_empty_mqtt_host_or_user_clears_it(void)
 
 /* mqtt.password is a secret (spec §12.1), as M6d's keys are: taken out of a patch for NVS `secrets`, any characters
  * but control ones, cleared with null or "", never in a file; a GET's "keys" flags never come back in. */
+/* A broker's password as a password manager makes it: 64 characters fit, up to 127 (the owner, 2026-12-01). */
+static void test_a_64_character_mqtt_password_is_taken(void)
+{
+    static char patch[256], want[160];
+    settings_secrets_t secrets;
+    char clean[64];
+    static const int k_lengths[] = { 64, 127 };
+    for (size_t i = 0; i < sizeof(k_lengths) / sizeof(k_lengths[0]); i++) {
+        memset(want, 'P', (size_t)k_lengths[i]);
+        want[k_lengths[i]] = '\0';
+        snprintf(patch, sizeof(patch), "{\"mqtt\":{\"password\":\"%s\"}}", want);
+        TEST_ASSERT_TRUE_MESSAGE(settings_take_secrets(patch, clean, sizeof(clean), &secrets, s_err, sizeof(s_err)) > 0,
+                                 s_err);
+        TEST_ASSERT_EQUAL_STRING(want, secrets.value[SETTINGS_SECRET_MQTT_PASS]);
+    }
+    memset(want, 'P', 128);
+    want[128] = '\0';
+    snprintf(patch, sizeof(patch), "{\"mqtt\":{\"password\":\"%s\"}}", want);
+    TEST_ASSERT_EQUAL_UINT(0, settings_take_secrets(patch, clean, sizeof(clean), &secrets, s_err, sizeof(s_err)));
+    TEST_ASSERT_EQUAL_STRING("mqtt.password: 127 characters at most", s_err);
+}
+
 static void test_the_mqtt_password_is_a_secret(void)
 {
     settings_secrets_t secrets;
@@ -1110,6 +1131,7 @@ int main(void)
     RUN_TEST(test_bad_mqtt_values_fall_back_one_by_one);
     RUN_TEST(test_a_bad_mqtt_user_keeps_the_old_one);
     RUN_TEST(test_an_empty_mqtt_host_or_user_clears_it);
+    RUN_TEST(test_a_64_character_mqtt_password_is_taken);
     RUN_TEST(test_the_mqtt_password_is_a_secret);
     return UNITY_END();
 }

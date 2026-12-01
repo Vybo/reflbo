@@ -950,7 +950,7 @@ async function mqttPage() {
         throw new ApiError('Discovery prefix: up to 31 characters, without spaces, + or #, and not starting or ' +
           'ending with /.');
       }
-      if (bytes(password.value) > 63) throw new ApiError('Password: up to 63 bytes.');
+      if (bytes(password.value) > 127) throw new ApiError('Password: up to 127 bytes.');
       const patch = { enabled: enabled.checked, host: h_, port: po, user: user.value.trim(), discovery: discovery.checked,
                       discovery_prefix: pr };
       if (password.value) patch.password = password.value;

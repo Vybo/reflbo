@@ -1073,7 +1073,7 @@ M7 (D5, D7, D32): the board publishes its state to Home Assistant through MQTT d
 ### 12.1 Settings
 
 - `mqtt` in `settings.json` (§14.3): on or off (off by default), the broker's host and port (default 1883), the username, discovery on or off and its prefix (default `homeassistant`).
-- The password is a secret: `PATCH /api/settings` accepts it and writes it to NVS `secrets` (§14.2); no API returns it.
+- The password is a secret: `PATCH /api/settings` accepts it and writes it to NVS `secrets` (§14.2); no API returns it. Up to 127 bytes, so a password manager's 64 characters fit (owner, 2026-12-01); every secret in `secrets` takes as many.
 - Client id and device id: `reflbo-XXXX`. Base topic `reflbo/<device id>`.
 - TLS and HA's REST API as a source stay deferred (§19).
 
@@ -1317,7 +1317,7 @@ The owner's Windows PC runs **reflbo-stats**, a tray app in its own repository (
 
 | Namespace | Contents |
 |---|---|
-| `sys` | Device id, AP password (`ap_pass`), schema version, idle strategy override (`idle`), come back in config mode after a web restart (`resume_cfg`, §10.2), the RTC trim (`rtc_trim`, §7), the MQTT discovery hash (`mqtt_disc`, §12.3, M7) |
+| `sys` | Device id, AP password (`ap_pass`), schema version, idle strategy override (`idle`), come back in config mode after a web restart (`resume_cfg`, §10.2), the RTC trim (`rtc_trim`, §7), the MQTT discovery hash (`mqtt_disc`, §12.3, M8) and the presets' switch topics that went out (`mqtt_cyc`, D47) |
 | `wifi` | Saved networks with their passwords and fast-connect cache (`nets`, one versioned blob) |
 | `secrets` | MQTT password; the web UI password's salted hash (`web_pass`, D18); from M6d Forecast.Solar's key (`fs_key`), Solcast's key and site ids (`solcast_key`, `solcast_site1`, `solcast_site2`), and SolaX's token and registration number (`solax_token`, `solax_sn`) or the Developer API's Client ID and Client Secret (`solax_client_id`, `solax_secret`; D37); from M7 the PC app's token (`pc_token`, D44) |
 | `ctr` | Counters: boots, sync statistics |
@@ -1711,3 +1711,4 @@ Owner question, 2026-10-01, after the flight radar; MeteoPlaneRadar shows one to
 | r59 | 2026-11-30 | `stable-m7.1` is the stable firmware (§12.10) |
 | r60 | 2026-11-30 | M8 built: RTC blocks (§6), the PC and MQTT steps' order (§9.3), D41 as built (§12.2, §12.3), MQTT fields as visuals (§12.5), the M8 row (§18) |
 | r61 | 2026-11-30 | D47: settings from Home Assistant (§12.2–§12.4) |
+| r62 | 2026-12-01 | Secrets, the MQTT password among them, take up to 127 bytes (§12.1); `sys/mqtt_cyc` (§14.2) |

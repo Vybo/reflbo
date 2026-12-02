@@ -313,8 +313,9 @@ static void wait_acks(atomic_int *acks, int at_most, int64_t end_ms)
     }
 }
 
-/* cmd/# at QoS 1 and the mapped topics at QoS 0, in chunks, then their acknowledgements. The filters are
- * copied under s_lock and subscribed without it (see s_lock). */
+/* cmd/# at QoS 1, HA's list and the mapped topics at QoS 0, in chunks, then their acknowledgements: at QoS 0 the
+ * persistent session queues no backlog of lists or values while the device sleeps, and each subscribe brings the
+ * retained ones. The filters are copied under s_lock and subscribed without it (see s_lock). */
 static bool subscribe(int64_t end_ms)
 {
     ha_topic(s_filters[0], HA_TOPIC_LEN, s_conn.id, "cmd/#");
@@ -333,7 +334,7 @@ static bool subscribe(int64_t end_ms)
     for (int at = 0; ok && at < total; at += SUBSCRIBE_CHUNK) {
         int n = 0;
         for (int i = at; i < total && n < SUBSCRIBE_CHUNK; i++, n++) {
-            list[n] = (esp_mqtt_topic_t){ .filter = s_filters[i], .qos = i < 2 ? 1 : 0 };
+            list[n] = (esp_mqtt_topic_t){ .filter = s_filters[i], .qos = i == 0 ? 1 : 0 };
         }
         atomic_fetch_add(&s_subacks, 1);
         ok = esp_mqtt_client_subscribe_multiple(s_client, list, n) >= 0;

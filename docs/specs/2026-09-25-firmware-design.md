@@ -792,7 +792,7 @@ Sequence. The steps are independent and each has a timeout. The radio may be on 
 8. **PC** (M7, §12a.2). 2 s: the PC app's `/v1/info`, while PC stats are on with an address.
 9. **MQTT** (M8, §12.9). Up to 15 s; skipped while MQTT is off or has no broker host. Last, so the sync's status it publishes covers every other step (D41); with MQTT as the energy source, the house's reading from the values it brought follows it (§12.11).
    1. Connect with a persistent session, as `reflbo-XXXX`.
-   2. Subscribe at QoS 1 to `reflbo/<id>/cmd/#` and the mapped topics.
+   2. Subscribe at QoS 1 to `reflbo/<id>/cmd/#`, and at QoS 0 to HA's field list (D48) and the mapped topics.
    3. Collect retained and queued messages until every mapped topic has arrived, or 1 s passes with none.
    4. Publish state, plus discovery if its hash changed.
    5. Disconnect, unless sync mode `always` keeps the client connected; a sync then uses the open session.
@@ -1087,7 +1087,7 @@ M7 (D5, D7, D32): the board publishes its state to Home Assistant through MQTT d
 | `homeassistant/<component>/<id>/<object>/config` | out | 1, retained | Discovery config |
 | `reflbo/<id>/cmd/<name>` | in | 1, not retained, persistent session | Command value (§12.4) |
 | `reflbo/<id>/action` | out | 0, not retained | A key press: `key_short` … `boot_long` (§12.8) |
-| `reflbo/<id>/fields/ha` | in | subscribed at QoS 1; the blueprint publishes it retained | HA's field list and placements (D48, §12.12) |
+| `reflbo/<id>/fields/ha` | in | subscribed at QoS 0, as the mapped topics are (a list per HA reload would otherwise queue up while the device sleeps); the blueprint publishes it retained at QoS 1 | HA's field list and placements (D48, §12.12) |
 | `reflbo/<id>/ha/<key>` | in | a mapped topic of HA's fields; the blueprint publishes them retained | A value of HA's field `<key>` (D48) |
 | Mapped field topics (§12.5) | in | subscribed at QoS 0 (as built, M8: no backlog in the persistent session; a re-subscribe brings the retained values again) | Value or JSON |
 
@@ -1235,13 +1235,13 @@ HA chooses which of its entities the board shows, and where, through a blueprint
 **The blueprint.** An automation made from it has these inputs:
 - **Display**: the board's Next sync sensor (§12.3, a timestamp). The blueprint finds the board's MQTT device from it, the board's id (its first `mqtt` identifier, `reflbo-xxxx`) and its Sync mode select (D47, the device's select whose options include `manual`).
 - **Entities**: any number of HA entities, picked from one list; the first 32 are used.
-- **Overrides** (optional, an object keyed by entity id): `key`, `label`, `unit`, `decimals` (sent as the list's `precision`), `kind` (`number`, `text`, `time`) and `ttl_s` replace what the blueprint derives; `place` lists where the field shows, up to 4 places: `{ preset: <id>, slot: <a fixed layout's slot, as presets.json names it: s2> }` or `{ preset: <id>, cell: <a split preset's cell, 1 to 24, in the editor's numbering> }`, with `show: value | chart | bar | ring | gauge` (`value` by default), and for a visual optionally `min`, `max` and a chart's `span_s` (24 h by default, as HA's values come about once a sync; 10 s to 24 h, D44).
+- **Overrides** (optional, an object keyed by entity id): `key`, `label`, `unit`, `decimals` (sent as the list's `precision`), `kind` (`number`, `text`, `time`) and `ttl_s` replace what the blueprint derives (a `decimals` or `ttl_s` that isn't a number is left out); `place` lists where the field shows, up to 4 places: `{ preset: <id>, slot: <a fixed layout's slot, as presets.json names it: s2> }` or `{ preset: <id>, cell: <a split preset's cell, 1 to 24, in the editor's numbering> }`, with `show: value | chart | bar | ring | gauge` (`value` by default), and for a visual optionally `min`, `max` and a chart's `span_s` (24 h by default, as HA's values come about once a sync; 10 s to 24 h, D44).
 - **Lead**: how long before the board's next sync the values go out: 2, 5, 10, 15 or 30 min, 2 by default (a time trigger on the Next sync sensor with a negative offset).
 
 What it derives for an entity without overrides: the key from its object id (`a`–`z`, `0`–`9` and `_`, cut to 23 bytes, `_2` and on for a clash; an override's key is cleaned the same way), the label from its friendly name, the unit from `unit_of_measurement` (the label cut to 23 bytes and the unit to 7, at a character, as the board would cut them, so the list stays small), and the kind: `time` for a timestamp sensor, `number` for a numeric state or one with a unit or a state class (so an unavailable sensor keeps its kind), else `text`.
 
 **What it publishes.**
-- **The field list**, retained at QoS 1 on `reflbo/<id>/fields/ha`, when HA starts and when the automation is saved (HA reloads it and fires `automation_reloaded` once it is set up), never on a timer: `{"schema":1,"fields":[{"key":"outside","topic":"reflbo/<id>/ha/outside","kind":"number","label":"Outside","unit":"°C","precision":1,"place":[{"preset":"home","slot":"s2","show":"chart"}]}]}`, the MQTT page's file format (§12.5) with the places. Every value follows it, so the new fields' values are retained when the board subscribes to them.
+- **The field list**, retained at QoS 1 on `reflbo/<id>/fields/ha`, once HA has started (`homeassistant_started`, after waiting up to 10 minutes for every chosen entity to exist, as an integration can add its entities late and a list sent before would make a number a text; past that the broker keeps the list it has) and when the automation is saved (HA reloads it and fires `automation_reloaded` once it is set up), never on a timer: `{"schema":1,"fields":[{"key":"outside","topic":"reflbo/<id>/ha/outside","kind":"number","label":"Outside","unit":"°C","precision":1,"place":[{"preset":"home","slot":"s2","show":"chart"}]}]}`, the MQTT page's file format (§12.5) with the places. Every value follows it, so the new fields' values are retained when the board subscribes to them.
 - **The values**, retained at QoS 1 on `reflbo/<id>/ha/<key>`: all of them at the board's next sync minus the lead, so the sync brings the newest; and each one as it changes (attributes alone don't count) while the board's Sync mode is `always`, or when the board has no next sync (manual mode, or before its first). A number goes as HA's state; a timestamp as its ISO 8601 state; anything else as `state_translated`, HA's words in its own language (`unknown` and `unavailable` as they are, no value on the board, D40).
 - **Removing the fields.** An automation can't publish when it is deleted, so the list it sent stays retained: emptying its Entities and saving sends `{"schema":1,"fields":[]}`, which clears HA's fields and their placements; the automation can go after that.
 
@@ -1252,7 +1252,7 @@ What it derives for an entity without overrides: the key from its object id (`a`
 - **What fell short** shows on the MQTT page's "From Home Assistant" card and in `mqtt status`: a list refused and why (a structural error, or longer than the buffer), the fields the merge left out, the places left out with the first reason (`co2 in home s4: a chart's span is 10 s to 1 h, or whole hours to 24 h`). It is kept in RAM, until the next list or a cold boot.
 - The board's MQTT buffer is 8 KB: 32 fields take about 6 KB, places more (four on every third field, about 10 KB, is too long and is reported as such).
 
-**Checks.** `ha/tests` runs the blueprint in Home Assistant core (its automation, blueprint and template code, `mqtt.publish` caught and validated by the MQTT integration's own schema): the list and values on saving, the values before a sync, live changes in `always` and without a next sync, an empty list, the 32 cap, keys and their clashes, labels and units cut. The board's side by host tests (the list's parsing, the merge, the placements) and the board checks with the owner's HA (§12.10).
+**Checks.** `ha/tests` runs the blueprint in Home Assistant core (its automation, blueprint and template code, `mqtt.publish` caught and validated by the MQTT integration's own schema): the list and values on saving, the values before a sync, live changes in `always` and without a next sync, an empty list, the 32 cap, keys and their clashes, labels and units cut, the start's wait for late entities, an override that isn't a number. The board's side by host tests (the list's parsing, the merge, the placements) and the board checks with the owner's HA (§12.10).
 
 ## 12a. The PC's sensors (M7, D44)
 
@@ -1676,6 +1676,7 @@ Owner question, 2026-10-01, after the flight radar; MeteoPlaneRadar shows one to
 | `version`'s build date is the app description's, compiled once per clean build, so two builds can show the same date (M6d's board checks) | Only the ELF hash in the same line tells builds apart (`AGENTS.md`, gotcha 44) |
 | The web UI moving focus to a text box on a phone (owner, 2026-09-30) | Not reproduced in iOS 26 Safari; waiting for the phone and browser |
 | Homebrew Python 3.14 on this Mac (3.14.6 and 3.14.7 checked) can't load `pyexpat` (it expects a newer libexpat than macOS 26.2 has), which breaks pip and the ESP-IDF installer | ESP-IDF uses uv's Python 3.13 through `~/esp/python-shim` (`AGENTS.md` §6) |
+| Open after D48's review (minors): a place for an HA field the merge left out still applies (the page's field of that key, or an empty slot past the 32nd) and isn't counted; a place whose visual the presets have no room for keeps its key in the presets' name table until a reboot; `ui_presets_apply_places()` keeps a 5 KB copy in internal RAM for its comparison; the places' part of the note is lost at a wake, while the list stays; the blueprint passes `place` through as given, so one that isn't a list refuses the whole list; a 10th key clash gives a duplicate key; "at most 8192" for a list too long is about 50 bytes high; two lists in one session can end it before the second is taken; a slot the owner changed from HA's field gives no hint that the next list puts it back; a page loaded before a list was applied can overwrite its placements on save; a cell the owner shrank under a field's size keeps HA's field after HA stops placing it; the blueprint takes any of the device's three timestamp sensors as its Display, and only Next sync works | Raise when D48 is next touched |
 
 ## 21. Revision history
 
@@ -1745,4 +1746,4 @@ Owner question, 2026-10-01, after the flight radar; MeteoPlaneRadar shows one to
 | r62 | 2026-12-01 | Secrets, the MQTT password among them, take up to 127 bytes (§12.1); `sys/mqtt_cyc` (§14.2) |
 | r63 | 2026-12-02 | M8's board checks with the owner's HA: a command's Wi-Fi grace (§12.4); `stable-m8` is the stable firmware (§12.10, §18) |
 | r64 | 2026-12-02 | D48 designed: fields from Home Assistant through a blueprint (§12.2, §12.12, §19) |
-| r65 | 2026-12-02 | D48 built: the blueprint as built, the list's hash from its file, removing the fields, what fell short on the page (§12.12) |
+| r65 | 2026-12-02 | D48 built: the blueprint as built, the list's hash from its file, removing the fields, what fell short on the page (§12.12); its review: HA's list subscribed at QoS 0 (§9.3, §12.2), the start's list after `homeassistant_started` and the entities (§12.12), the minors left open (§20) |

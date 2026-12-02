@@ -5,9 +5,10 @@ blueprint:
     preset's slot or cell, as a value, a chart, a bar, a ring or a gauge.
 
 
-    The field list goes out when this automation is saved and when Home Assistant starts. The values go out shortly
-    before the display's next sync, so the sync brings the newest; while the display is in sync mode Always (or has
-    no next sync), each value also goes out as it changes. Layouts stay on the display's own page.
+    The field list goes out when this automation is saved, and once Home Assistant has started and every chosen
+    entity exists. The values go out shortly before the display's next sync, so the sync brings the newest; while the
+    display is in sync mode Always (or has no next sync), each value also goes out as it changes. Layouts stay on the
+    display's own page.
 
 
     To remove the fields, empty the Entities list and save; then delete the automation if you like.
@@ -76,11 +77,13 @@ blueprint:
 
 mode: queued
 max: 10
+max_exceeded: silent # a value changing faster than it goes out
 
 triggers:
-  - trigger: homeassistant
-    event: start
-    id: list
+  # Once HA has started: its integrations' entities are there by then, or soon after (see the wait below).
+  - trigger: event
+    event_type: homeassistant_started
+    id: start
   - trigger: event
     event_type: automation_reloaded
     id: list
@@ -105,40 +108,6 @@ variables:
       {% if i[0] == 'mqtt' and ns.id == '' %}{% set ns.id = i[1] %}{% endif %}
     {% endfor %}
     {{ ns.id }}
-  # Each entity's field: [entity, key, kind] in `pairs`, the display's list in `fields`. Keys as the display takes
-  # them (a-z, 0-9 and _, 1-23 characters), _2 and on for a clash; 32 at most, as the display refuses more. Labels
-  # and units cut to the display's 23 and 7 bytes at a character, so the list fits its buffer.
-  built: >-
-    {% macro cut(text, max) %}{% set c = namespace(t=text) %}{% for _ in range(text | length) %}{% set q = c.t
-    | urlencode %}{% if (q | length) - 2 * q.count('%') > max %}{% set c.t = c.t[:-1] %}{% endif %}{% endfor
-    %}{{ c.t }}{% endmacro %}
-    {% set ns = namespace(fields=[], pairs=[], used=[]) %}
-    {% for e in (chosen if chosen is list else [chosen])[:32] %}
-      {% set o = overrides[e] if overrides is mapping and e in overrides and overrides[e] is mapping else {} %}
-      {% set base = ((o.key if o.key is defined else e.split('.')[1]) | string | lower
-                     | regex_replace('[^a-z0-9_]', '_'))[:23] %}
-      {% set base = base if base else 'field' %}
-      {% set k = namespace(key=base, n=2) %}
-      {% for _ in range(9) %}
-        {% if k.key in ns.used %}{% set k.key = base[:21] ~ '_' ~ k.n %}{% set k.n = k.n + 1 %}{% endif %}
-      {% endfor %}
-      {% set ns.used = ns.used + [k.key] %}
-      {% set kind = o.kind if o.kind is defined and o.kind in ['number', 'text', 'time']
-                    else 'time' if state_attr(e, 'device_class') == 'timestamp'
-                    else 'number' if is_number(states(e)) or state_attr(e, 'unit_of_measurement') is not none
-                                     or state_attr(e, 'state_class') is not none
-                    else 'text' %}
-      {% set label = (o.label if o.label is defined else state_attr(e, 'friendly_name') or k.key) | string %}
-      {% set f = dict(key=k.key, topic='reflbo/' ~ board ~ '/ha/' ~ k.key, kind=kind, label=cut(label, 23)) %}
-      {% set unit = o.unit if o.unit is defined else state_attr(e, 'unit_of_measurement') %}
-      {% set f = dict(f, unit=cut(unit | string, 7)) if unit is not none and unit != '' else f %}
-      {% set f = dict(f, precision=o.decimals | int) if o.decimals is defined else f %}
-      {% set f = dict(f, ttl_s=o.ttl_s | int) if o.ttl_s is defined else f %}
-      {% set f = dict(f, place=o.place) if o.place is defined else f %}
-      {% set ns.fields = ns.fields + [f] %}
-      {% set ns.pairs = ns.pairs + [dict(entity=e, key=k.key, kind=kind)] %}
-    {% endfor %}
-    {{ dict(fields=ns.fields, pairs=ns.pairs) | to_json }}
   # Live: sync mode Always, or no next sync (manual, or before the first): each change goes out.
   live: >-
     {% set ns = namespace(mode='') %}
@@ -152,12 +121,66 @@ variables:
 conditions:
   - condition: template
     value_template: "{{ board != '' }}"
+  - condition: template # a change goes out live only
+    value_template: "{{ trigger.id != 'change' or live }}"
 
 actions:
+  # At HA's start an integration may add its entities late; a list sent before they exist would make a number a
+  # text without its unit. So the list waits for every entity, up to 10 minutes; past that the broker keeps the
+  # list it has.
+  - if:
+      - condition: trigger
+        id: start
+    then:
+      - wait_template: >-
+          {% set ns = namespace(missing=0) %}
+          {% for e in (chosen if chosen is list else [chosen])[:32] %}
+            {% if states[e.split('.')[0]][e.split('.')[1]] is none %}{% set ns.missing = ns.missing + 1 %}{% endif %}
+          {% endfor %}
+          {{ ns.missing == 0 }}
+        timeout: "00:10:00"
+        continue_on_timeout: false
+  - variables:
+      # Each entity's field: [entity, key, kind] in `pairs`, the display's list in `fields`. Keys as the display takes
+      # them (a-z, 0-9 and _, 1-23 characters), _2 and on for a clash; 32 at most, as the display refuses more. Labels
+      # and units cut to the display's 23 and 7 bytes at a character, so the list fits its buffer.
+      built: >-
+        {% macro cut(text, max) %}{% set c = namespace(t=text) %}{% for _ in range(text | length) %}{% set q = c.t
+        | urlencode %}{% if (q | length) - 2 * q.count('%') > max %}{% set c.t = c.t[:-1] %}{% endif %}{% endfor
+        %}{{ c.t }}{% endmacro %}
+        {% set ns = namespace(fields=[], pairs=[], used=[]) %}
+        {% for e in (chosen if chosen is list else [chosen])[:32] %}
+          {% set o = overrides[e] if overrides is mapping and e in overrides and overrides[e] is mapping else {} %}
+          {% set base = ((o.key if o.key is defined else e.split('.')[1]) | string | lower
+                         | regex_replace('[^a-z0-9_]', '_'))[:23] %}
+          {% set base = base if base else 'field' %}
+          {% set k = namespace(key=base, n=2) %}
+          {% for _ in range(9) %}
+            {% if k.key in ns.used %}{% set k.key = base[:21] ~ '_' ~ k.n %}{% set k.n = k.n + 1 %}{% endif %}
+          {% endfor %}
+          {% set ns.used = ns.used + [k.key] %}
+          {% set kind = o.kind if o.kind is defined and o.kind in ['number', 'text', 'time']
+                        else 'time' if state_attr(e, 'device_class') == 'timestamp'
+                        else 'number' if is_number(states(e)) or state_attr(e, 'unit_of_measurement') is not none
+                                         or state_attr(e, 'state_class') is not none
+                        else 'text' %}
+          {% set label = (o.label if o.label is defined else state_attr(e, 'friendly_name') or k.key) | string %}
+          {% set f = dict(key=k.key, topic='reflbo/' ~ board ~ '/ha/' ~ k.key, kind=kind, label=cut(label, 23)) %}
+          {% set unit = o.unit if o.unit is defined else state_attr(e, 'unit_of_measurement') %}
+          {% set f = dict(f, unit=cut(unit | string, 7)) if unit is not none and unit != '' else f %}
+          {% set f = dict(f, precision=o.decimals | int) if o.decimals is defined and is_number(o.decimals) else f %}
+          {% set f = dict(f, ttl_s=o.ttl_s | int) if o.ttl_s is defined and is_number(o.ttl_s) else f %}
+          {% set f = dict(f, place=o.place) if o.place is defined else f %}
+          {% set ns.fields = ns.fields + [f] %}
+          {% set ns.pairs = ns.pairs + [dict(entity=e, key=k.key, kind=kind)] %}
+        {% endfor %}
+        {{ dict(fields=ns.fields, pairs=ns.pairs) | to_json }}
   - choose:
       - conditions:
           - condition: trigger
-            id: list
+            id:
+              - list
+              - start
         sequence:
           - action: mqtt.publish
             continue_on_error: true
@@ -170,7 +193,7 @@ actions:
           - condition: trigger
             id: change
           - condition: template
-            value_template: "{{ live and built.pairs | selectattr('entity', 'eq', trigger.entity_id) | list | count > 0 }}"
+            value_template: "{{ built.pairs | selectattr('entity', 'eq', trigger.entity_id) | list | count > 0 }}"
         sequence:
           - variables:
               one: "{{ (built.pairs | selectattr('entity', 'eq', trigger.entity_id) | first) }}"
@@ -186,6 +209,7 @@ actions:
       - condition: trigger
         id:
           - list
+          - start
           - sync
     then:
       - repeat:

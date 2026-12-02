@@ -325,7 +325,7 @@ And the other way round, values from Home Assistant or any device that publishes
 Then create an automation from it (Settings ▸ Automations & scenes ▸ Blueprints): pick the device's **Next sync** sensor, the **Entities** to show, and save. Each entity becomes `mqtt.<key>`, the key from its entity id (`sensor.outside_temperature` → `mqtt.outside_temperature`), with its name and unit; a sensor's state goes as a number, a timestamp as a time, anything else in Home Assistant's own words, in its language ("Open", "Otevřeno").
 
 - **When values go out.** Just before the device's next sync (2 minutes by default; **Lead** changes it), so the sync brings the newest. In sync mode Always on, or Only when asked, each value goes out as it changes.
-- **When the list goes out.** When you save the automation, and when Home Assistant starts. The device takes it at its next sync.
+- **When the list goes out.** When you save the automation, and once Home Assistant has started and every chosen entity exists. The device takes it at its next sync.
 - **Overrides.** Per entity id, a `key`, `label`, `unit`, `decimals`, `kind` or `ttl_s` of your own, and `place`: where the field shows, as a value or a visual, up to 4 places:
 
   ```yaml

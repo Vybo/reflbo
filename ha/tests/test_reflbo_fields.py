@@ -7,6 +7,7 @@ select on one MQTT device, as the display's discovery makes them. Not part of ct
     ha/.venv/bin/python -m pytest ha/tests -q
 """
 
+import asyncio
 import datetime as dt
 import json
 import pathlib
@@ -208,3 +209,33 @@ async def test_labels_and_units_are_cut_at_a_character(hass: HomeAssistant, publ
     field = the_list(published)["fields"][0]
     assert field["label"] == "Venkovní teplota na za"  # 23 bytes: í takes two
     assert field["unit"] == "µg/m³"
+
+
+async def test_the_list_at_start_waits_for_its_entities(hass: HomeAssistant, published: list[dict]) -> None:
+    """At HA's start an integration may add its entities late: a list sent before they exist would make a number
+    a text, with no unit, until the next save."""
+    hass.states.async_set(NEXT_SYNC, "unknown", {"device_class": "timestamp"})
+    await automation(hass, ["sensor.outside_temperature"])
+    hass.bus.async_fire("homeassistant_started")
+    for _ in range(20):  # the run waits for the entity; async_block_till_done would wait for the run
+        await asyncio.sleep(0)
+    assert not [c for c in published if c["topic"].endswith("/fields/ha")], "nothing before the entity exists"
+    hass.states.async_set("sensor.outside_temperature", "12.5",
+                          {"unit_of_measurement": "°C", "friendly_name": "Outside temperature"})
+    await hass.async_block_till_done()
+    field = the_list(published)["fields"][0]
+    assert (field["kind"], field["unit"], field["label"]) == ("number", "°C", "Outside temperature")
+    assert values(published) == {"outside_temperature": "12.5"}
+
+
+async def test_an_override_that_is_not_a_number_is_left_out(hass: HomeAssistant, published: list[dict]) -> None:
+    """A typo in one override costs that override, not the list and every value."""
+    entities(hass)
+    hass.states.async_set(NEXT_SYNC, "unknown", {"device_class": "timestamp"})
+    await automation(hass, ["sensor.outside_temperature"],
+                     {"sensor.outside_temperature": {"decimals": "one", "ttl_s": "a day", "label": "Out"}})
+    await reload(hass)
+    field = the_list(published)["fields"][0]
+    assert field["label"] == "Out"
+    assert "precision" not in field and "ttl_s" not in field
+    assert values(published) == {"outside_temperature": "12.5"}

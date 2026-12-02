@@ -44,6 +44,9 @@ typedef struct {
     /* `preset`: cmd/in_cycle/<preset id>'s id (D47), "" for every other command */
     void (*command)(ha_cmd_t cmd, const char *preset, const char *payload, size_t len);
     void (*value)(const char *key, const ha_value_t *v);
+    /* HA's field list on reflbo/<id>/fields/ha (D48): copy it and hand it to the app task, which calls
+     * ha_mqtt_list_done() once it has taken it */
+    void (*list)(const char *payload, size_t len);
     void (*status)(void); /* the connection came or went */
     /* Fills `out`; the client's task waits while the app task builds it. False if it couldn't. */
     bool (*payloads)(ha_payloads_t *out);
@@ -61,6 +64,8 @@ typedef struct {
 esp_err_t ha_mqtt_init(const ha_hooks_t *hooks);
 /* The mappings changed (a cold boot, the MQTT page, a restore): a kept connection subscribes again. */
 void ha_mqtt_set_fields(const ha_fields_t *f);
+/* The app took HA's field list (D48): a session's collect goes on. */
+void ha_mqtt_list_done(void);
 /* A kept connection subscribes again, so the broker sends each mapped topic's retained value again: a value
  * that doesn't change stays fresh in sync mode `always` (spec §12.9). */
 void ha_mqtt_resubscribe(void);

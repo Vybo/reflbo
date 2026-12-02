@@ -374,6 +374,7 @@ typedef struct {
 } app_mqtt_status_t;
 void app_mqtt_status(app_mqtt_status_t *out);
 size_t app_mqtt_fields_json(char *out, size_t size);   /* mqtt_fields.json as saved; 0 if it doesn't fit */
+size_t app_mqtt_ha_json(char *out, size_t size);       /* HA's field list and places (D48); 0 if it doesn't fit */
 esp_err_t app_mqtt_replace_fields(const ha_fields_t *f);
 /* Starts a test connection with the saved settings: ESP_ERR_INVALID_ARG without a host, ESP_ERR_INVALID_STATE
  * while the board has only its own network; app_mqtt_status() reports how it went. */

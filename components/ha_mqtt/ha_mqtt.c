@@ -27,7 +27,8 @@ static const char *TAG = "ha_mqtt";
 #define QUEUE_DEPTH 8
 #define MQTT_TASK_STACK 8192 /* the values' JSON parses on it, 16 levels deep (M8 review): measure with `tasks` */
 #define MQTT_TASK_PRIORITY 3
-#define MQTT_BUFFER 4096 /* a mapped payload longer than this is ignored */
+#define MQTT_BUFFER 8192 /* a payload longer than this is ignored: HA's field list is about 6 KB at most (D48) */
+#define MQTT_OUT_BUFFER 4096 /* the largest discovery config is 2.5 KB */
 #define KEEPALIVE_S 60
 #define CONNECT_MAX_MS 10000
 #define STEP_MS 50
@@ -70,7 +71,9 @@ static char s_detail[HA_DETAIL_LEN];
 EXT_RAM_BSS_ATTR static ha_fields_t s_fields;
 static const char *s_topics[HA_FIELDS_MAX];
 static int s_topic_count;
-EXT_RAM_BSS_ATTR static char s_filters[HA_FIELDS_MAX + 1][HA_TOPIC_LEN]; /* the task's copy, to subscribe */
+EXT_RAM_BSS_ATTR static char s_filters[HA_FIELDS_MAX + 2][HA_TOPIC_LEN]; /* the task's copy, to subscribe */
+static volatile bool s_list_pending; /* HA's field list came; the app hasn't taken it yet (D48) */
+static volatile bool s_fields_dirty; /* the app gave new fields: a session subscribes to them at once */
 EXT_RAM_BSS_ATTR static struct {
     char key[HA_KEY_LEN];
     ha_value_t v;
@@ -149,6 +152,13 @@ static void on_data(esp_mqtt_event_handle_t e)
         if (e->current_data_offset == 0) { /* its other pieces come without the topic */
             ESP_LOGW(TAG, "%.*s: %d bytes is too long; ignored", e->topic_len, e->topic, e->total_data_len);
         }
+        return;
+    }
+    char list_topic[HA_TOPIC_MAX];
+    ha_topic(list_topic, sizeof(list_topic), s_conn.id, "fields/ha");
+    if ((size_t)e->topic_len == strlen(list_topic) && memcmp(e->topic, list_topic, (size_t)e->topic_len) == 0) {
+        s_list_pending = true; /* a session's collect waits for the app to take it (D48) */
+        s_hooks.list(e->data, (size_t)e->data_len);
         return;
     }
     ha_cmd_t cmd = ha_cmd_parse(s_conn.id, e->topic, (size_t)e->topic_len);
@@ -235,7 +245,7 @@ static esp_mqtt_client_handle_t open_client(const ha_conn_t *c, int timeout_ms)
         .session = { .disable_clean_session = true, .keepalive = KEEPALIVE_S }, /* commands wait (spec §12.4) */
         .network = { .disable_auto_reconnect = true, .timeout_ms = timeout_ms },
         .task = { .priority = MQTT_TASK_PRIORITY, .stack_size = MQTT_TASK_STACK },
-        .buffer = { .size = MQTT_BUFFER },
+        .buffer = { .size = MQTT_BUFFER, .out_size = MQTT_OUT_BUFFER },
     };
     esp_mqtt_client_handle_t client = esp_mqtt_client_init(&cfg);
     if (client == NULL) {
@@ -302,20 +312,22 @@ static void wait_acks(atomic_int *acks, int at_most, int64_t end_ms)
 static bool subscribe(int64_t end_ms)
 {
     ha_topic(s_filters[0], HA_TOPIC_LEN, s_conn.id, "cmd/#");
+    ha_topic(s_filters[1], HA_TOPIC_LEN, s_conn.id, "fields/ha"); /* HA's field list, retained (D48) */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_topic_count = ha_topics(&s_fields, s_topics);
     s_seen = 0;
+    s_fields_dirty = false;
     for (int i = 0; i < s_topic_count; i++) {
-        snprintf(s_filters[i + 1], HA_TOPIC_LEN, "%s", s_topics[i]);
+        snprintf(s_filters[i + 2], HA_TOPIC_LEN, "%s", s_topics[i]);
     }
-    int total = s_topic_count + 1;
+    int total = s_topic_count + 2;
     xSemaphoreGive(s_lock);
     esp_mqtt_topic_t list[SUBSCRIBE_CHUNK];
     bool ok = true;
     for (int at = 0; ok && at < total; at += SUBSCRIBE_CHUNK) {
         int n = 0;
         for (int i = at; i < total && n < SUBSCRIBE_CHUNK; i++, n++) {
-            list[n] = (esp_mqtt_topic_t){ .filter = s_filters[i], .qos = i == 0 ? 1 : 0 };
+            list[n] = (esp_mqtt_topic_t){ .filter = s_filters[i], .qos = i < 2 ? 1 : 0 };
         }
         atomic_fetch_add(&s_subacks, 1);
         ok = esp_mqtt_client_subscribe_multiple(s_client, list, n) >= 0;
@@ -332,16 +344,23 @@ static bool subscribe(int64_t end_ms)
     return ok;
 }
 
-/* spec §9.3 step 8.3: until every mapped topic brought its retained value, or a quiet second. */
+/* spec §9.3 step 8.3: until every mapped topic brought its retained value, or a quiet second. HA's field list, if one
+ * came, first goes to the app, and the fields it brings are subscribed in the same session (D48). */
 static void collect(int64_t end_ms)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_last_msg_ms = now_ms();
     xSemaphoreGive(s_lock);
     for (;;) {
+        if (s_fields_dirty && !subscribe(end_ms)) {
+            return;
+        }
         xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (s_fields_dirty || s_list_pending) {
+            s_last_msg_ms = now_ms(); /* the quiet second runs from the new subscription */
+        }
         int seen = __builtin_popcount(s_seen);
-        bool over = ha_collect_over(s_topic_count, seen, now_ms(), s_last_msg_ms);
+        bool over = !s_list_pending && ha_collect_over(s_topic_count, seen, now_ms(), s_last_msg_ms);
         xSemaphoreGive(s_lock);
         if (over || now_ms() >= end_ms) {
             ESP_LOGI(TAG, "%d of %d topics came", seen, s_topic_count);
@@ -486,6 +505,7 @@ static void run_session(const ha_conn_t *c, int budget_ms)
         xSemaphoreGive(s_lock);
     } else {
         s_conn = *c;
+        s_list_pending = false; /* none can be on its way before this session subscribes */
         set_client(open_client(c, budget_ms < CONNECT_MAX_MS ? budget_ms : CONNECT_MAX_MS));
         ok = s_client != NULL && wait_connected(end) && subscribe(end);
         if (ok) {
@@ -655,8 +675,14 @@ void ha_mqtt_set_fields(const ha_fields_t *f)
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_fields = *f;
+    s_fields_dirty = true; /* a session's collect subscribes to them; outside one, REQ_FIELDS does */
     xSemaphoreGive(s_lock);
     post(&(req_t){ .type = REQ_FIELDS });
+}
+
+void ha_mqtt_list_done(void)
+{
+    s_list_pending = false;
 }
 
 void ha_mqtt_resubscribe(void)

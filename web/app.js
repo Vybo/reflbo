@@ -913,9 +913,28 @@ function mappingBox(f, value, onRemove) {
   return box;
 }
 
+/* A place of HA's list (D48, spec §12.12): "home s2 (chart)", "grid cell 3". */
+const haWhere = (q) => `${q.preset} ${q.slot || `cell ${q.cell}`}${q.show && q.show !== 'value' ? ` (${q.show})` : ''}`;
+
+/* The fields Home Assistant's blueprint sends (D48, spec §12.12), with their places: read-only, changed in HA. */
+function haFieldsCard(ha, values) {
+  const fields = ha.fields || [];
+  if (!fields.length && !ha.note) return null;
+  return card('From Home Assistant',
+    h('p', { class: 'muted small', text: 'The fields the reflbo blueprint\'s automation in Home Assistant sends, and ' +
+      'where they show. Change them in that automation; a field here with the key of one above is left out.' }),
+    ha.note ? h('p', { class: 'bad', text: `Home Assistant: ${ha.note}.` }) : null,
+    h('ul', { class: 'list' }, fields.map((f) => {
+      const v = values[`mqtt.${f.key}`];
+      return h('li', {}, h('b', { text: `mqtt.${f.key}` }), ` — ${f.label || f.key}${v && v.value ? ` · ${v.value}` : ''}`,
+        (f.place || []).length ? h('div', { class: 'muted small', text: `In ${f.place.map(haWhere).join(', ')}` }) : null);
+    })));
+}
+
 async function mqttPage() {
-  const [s, st, doc, cat] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/status'),
-    api('GET', '/api/mqtt_fields'), api('GET', '/api/fields')]);
+  const [s, st, doc, cat, ha] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/status'),
+    api('GET', '/api/mqtt_fields'), api('GET', '/api/fields'),
+    api('GET', '/api/mqtt_fields_ha').catch(() => ({ fields: [] }))]); /* an image before D48 has no list */
   const m = s.mqtt || {}, now = st.mqtt || {};
 
   const enabled = h('input', { type: 'checkbox', checked: !!m.enabled });
@@ -1022,7 +1041,9 @@ async function mqttPage() {
       toast('Fields saved');
     }), 'primary')));
 
-  main.replaceChildren(h('h1', { text: 'MQTT and Home Assistant' }), brokerCard, testCard, fieldsCard);
+  const haCard = haFieldsCard(ha, values);
+  main.replaceChildren(h('h1', { text: 'MQTT and Home Assistant' }), brokerCard, testCard, fieldsCard,
+    ...(haCard ? [haCard] : []));
 }
 
 /* ---- Device: the settings the menu also has (spec §5.7, D19) ---- */
@@ -1071,8 +1092,9 @@ function secretInput(label, isSet, hint) {
 }
 
 async function solarPage() {
-  const [s, st, mapped] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/status'),
-    api('GET', '/api/mqtt_fields').catch(() => ({ fields: [] }))]);
+  const [s, st, mapped, ha] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/status'),
+    api('GET', '/api/mqtt_fields').catch(() => ({ fields: [] })),
+    api('GET', '/api/mqtt_fields_ha').catch(() => ({ fields: [] }))]);
   const solar = s.solar || {}, energy = s.energy || {}, keys = solar.keys || {}, ekeys = energy.keys || {};
 
   const source = choose(SOLAR_SOURCES, solar.source || 'off');
@@ -1127,10 +1149,12 @@ async function solarPage() {
   const solaxBox = h('div', {}, token.el, sn.el);
   /* D40: each value from a number field of the MQTT page; one whose field is gone stays, marked */
   const em = energy.mqtt || {};
-  const numbers = (mapped.fields || []).filter((f) => f.kind === 'number');
+  const own = mapped.fields || [], fromHa = (ha.fields || []).filter((f) => !own.some((o) => o.key === f.key));
+  const numbers = [...own, ...fromHa].filter((f) => f.kind === 'number');
   const valueSelect = (key) => {
     const current = em[key] || '';
-    const options = [['', '(none)'], ...numbers.map((f) => [f.key, `${f.label} (${f.key})`])];
+    const options = [['', '(none)'], ...numbers.map((f) => [f.key, `${f.label || f.key} (${f.key}${fromHa.includes(f)
+      ? ', from Home Assistant' : ''})`])];
     if (current && !numbers.some((f) => f.key === current)) options.push([current, `${current} (no mapping)`]);
     return choose(options, current);
   };
@@ -1580,8 +1604,8 @@ async function importPreset(ed, input) {
 
 async function presetsPage() {
   if (!catalogue) catalogue = await api('GET', '/api/layouts');
-  const [doc, fieldList, settings] = await Promise.all([api('GET', '/api/presets'), api('GET', '/api/fields'),
-    api('GET', '/api/settings').catch(() => ({}))]);
+  const [doc, fieldList, settings, ha] = await Promise.all([api('GET', '/api/presets'), api('GET', '/api/fields'),
+    api('GET', '/api/settings').catch(() => ({})), api('GET', '/api/mqtt_fields_ha').catch(() => ({ fields: [] }))]);
   const steps = (settings.sync || {}).steps;
   const ed = {
     doc, fields: fieldList.fields, dirty: false,
@@ -1589,6 +1613,7 @@ async function presetsPage() {
     sel: Math.max(0, doc.presets.findIndex((p) => p.id === doc.active)),
     img: h('img', { class: 'screen', alt: 'Preview' }), previewNote: h('p', { class: 'small' }),
     timer: null, url: null, saveNote: h('p'),
+    haPlaces: (ha.fields || []).flatMap((f) => (f.place || []).map((q) => ({ ...q, key: f.key }))),
   };
   if (!ed.doc.schedule) ed.doc.schedule = { enabled: false, entries: [] };
   renderPresets(ed);
@@ -1601,6 +1626,11 @@ async function presetsPage() {
  * option of its own, so the slot shows it and keeps it. */
 const unlisted = (ed, id) => (id && !ed.fields.some((f) => f.id === id)
   ? h('option', { value: id, selected: true }, id.startsWith('mqtt.') ? `${id} (no mapping)` : id) : null);
+
+/* A slot or cell HA's list fills (D48, spec §12.12): it shows the field HA put there. Read-only in the editor. */
+const fromHa = (ed, p, slot, cell, field) => ed.haPlaces.some((q) => q.preset === p.id
+  && (slot ? q.slot === slot : q.cell === cell) && field === `mqtt.${q.key}`);
+const haNote = () => h('p', { class: 'muted small', text: 'From Home Assistant: change it in the blueprint\'s automation.' });
 
 function previewBox(ed, slots) {
   const pct = (v, of) => `${+(100 * v / of).toFixed(3)}%`;
@@ -1692,7 +1722,8 @@ function splitEditor(ed, p) {
     if (!node.split) {
       number++;
       const fits = ed.fields.filter((f) => splitSize(r.w, r.h, f.kind));
-      const select = h('select', { onchange: (ev) => {
+      const ha = fromHa(ed, p, '', number, node.field); /* D48: HA's field, changed in HA */
+      const select = h('select', { disabled: ha, onchange: (ev) => {
         const was = fieldOf(node.field);
         if (ev.target.value) node.field = ev.target.value;
         else delete node.field;
@@ -1728,7 +1759,7 @@ function splitEditor(ed, p) {
           else delete node.force_title;
           changed(ed, false);
         } }), 'Always show the title') : null;
-      const show = showEditor(f || fieldNamed(ed, node.field), r.w, r.h, node.show, (v, rerender) => {
+      const show = ha ? haNote() : showEditor(f || fieldNamed(ed, node.field), r.w, r.h, node.show, (v, rerender) => {
         if (v) node.show = v;
         else delete node.show;
         changed(ed, rerender);
@@ -1857,7 +1888,19 @@ function renderPresets(ed) {
     changed(ed, true);
   } }, catalogue.layouts.map((l) => h('option', { value: l.id, selected: l.id === p.layout }, LAYOUT_NAMES[l.id] || l.id)));
   const slots = p.layout === 'split' ? splitEditor(ed, p)
-    : h('div', { class: 'slots' }, layoutOf(p.layout).slots.map((slot) => h('div', { class: 'slot' },
+    : h('div', { class: 'slots' }, layoutOf(p.layout).slots.map((slot) => fromHa(ed, p, slot.id, 0, p.slots[slot.id])
+      ? h('div', { class: 'slot' }, h('label', { text: `${slot.id} · ${slot.size}` }),
+        h('select', { disabled: true }, fieldOptions(ed, ed.fields.filter((f) => slot.kinds.includes(f.kind)),
+          p.slots[slot.id])),
+        titleInput((p.titles || {})[slot.id], ed.fields.find((f) => f.id === p.slots[slot.id]), (v) => {
+          const titles = { ...p.titles };
+          if (v) titles[slot.id] = v;
+          else delete titles[slot.id];
+          if (Object.keys(titles).length) p.titles = titles;
+          else delete p.titles;
+          changed(ed, false);
+        }), haNote())
+      : h('div', { class: 'slot' },
     h('label', { text: `${slot.id} · ${slot.size}` }),
     h('select', { onchange: (ev) => {
       const fieldOf = (id) => ed.fields.find((f) => f.id === id), was = fieldOf(p.slots[slot.id]);

@@ -519,6 +519,9 @@ void app_sync_wifi_check(void)
     if (!app_state()->critical && now_ms - webui_last_request_ms() < WEB_REPLY_MS) {
         return; /* a page changed the mode: its reply goes out first */
     }
+    if (!app_state()->critical && now_ms - app_mqtt_last_command_ms() < WEB_REPLY_MS) {
+        return; /* HA changed it (D47): the new state goes out first, as a page's reply does */
+    }
     ESP_LOGI(TAG, "Wi-Fi off: nothing needs it");
     s_stopped_ms = now_ms;
     netmgr_stop();

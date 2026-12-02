@@ -176,6 +176,13 @@ ui_field_id_t ui_presets_pc_field(ui_presets_t *p, const char *id);
 ui_field_id_t ui_presets_field_by_name(ui_presets_t *p, const char *name);
 /* The same, adding nothing: UI_FIELD_NONE for a PC reading or MQTT key the presets don't name (M8). */
 ui_field_id_t ui_presets_find_field(const ui_presets_t *p, const char *name);
+struct ha_place;
+/* HA's placements (D48, spec §12.12): each of `now` puts its mqtt.<key> field in its preset's slot or cell, as a value
+ * or a visual, where the editor would take it; the slots `before` placed that `now` doesn't are emptied while they
+ * still show HA's field. True if the presets changed; how many places were left out in *refused, the first and why in
+ * `why`. Not reentrant: the app task's. */
+bool ui_presets_apply_places(ui_presets_t *p, const struct ha_place *before, int before_count,
+                             const struct ha_place *now, int now_count, int *refused, char *why, size_t why_size);
 /* A field's name in presets.json into `out`; its length, or 0 (and "") for none, or a PC or MQTT entry without one. */
 size_t ui_presets_field_name(const ui_presets_t *p, ui_field_id_t field, char *out, size_t size);
 /* The built-in PC preset's charts and bars from the PC app's first catalogue (spec §5.4, M7): its first four readings

@@ -1,0 +1,225 @@
+blueprint:
+  name: reflbo fields
+  description: >-
+    Sends Home Assistant entities to a reflbo desk display as MQTT fields (mqtt.<key>), and can put each one in a
+    preset's slot or cell, as a value, a chart, a bar, a ring or a gauge.
+
+
+    The field list goes out when this automation is saved, and once Home Assistant has started and every chosen
+    entity exists. The values go out shortly before the display's next sync, so the sync brings the newest; while the
+    display is in sync mode Always (or has no next sync), each value also goes out as it changes. Layouts stay on the
+    display's own page.
+
+
+    To remove the fields, empty the Entities list and save; then delete the automation if you like.
+  domain: automation
+  author: reflbo
+  source_url: https://github.com/Vybo/reflbo/blob/main/ha/blueprints/reflbo_fields.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    next_sync:
+      name: Display
+      description: The display's Next sync sensor. The blueprint finds the display from it.
+      selector:
+        entity:
+          filter:
+            - integration: mqtt
+              domain: sensor
+              device_class: timestamp
+    entities:
+      name: Entities
+      description: >-
+        What the display shows, up to 32 fields with the ones on its MQTT page. Each becomes mqtt.<key>, the key
+        taken from the entity id (sensor.outside_temperature → outside_temperature, cut to 23 characters).
+      default: []
+      selector:
+        entity:
+          multiple: true
+    overrides:
+      name: Overrides (optional)
+      description: |-
+        Per entity id, what to change and where it shows: `key`, `label`, `unit`, `decimals` (0-3), `kind`
+        (number, text or time), `ttl_s` (seconds until a value counts as old), and `place`, up to 4 of
+        `{preset, slot}` for a fixed layout (the slot as the preset editor names it, such as s2) or
+        `{preset, cell}` for a split preset (1-24), each with `show` (value, chart, bar, ring or gauge) and, for a
+        visual, `min`, `max` and a chart's `span_s`. Example:
+
+        ```yaml
+        sensor.outside_temperature:
+          label: Outside
+          decimals: 1
+          place:
+            - preset: home
+              slot: s2
+              show: chart
+        ```
+      default: {}
+      selector:
+        object: {}
+    lead:
+      name: Lead
+      description: How long before the display's next sync the values go out.
+      default: "-00:02:00"
+      selector:
+        select:
+          options:
+            - label: 2 minutes
+              value: "-00:02:00"
+            - label: 5 minutes
+              value: "-00:05:00"
+            - label: 10 minutes
+              value: "-00:10:00"
+            - label: 15 minutes
+              value: "-00:15:00"
+            - label: 30 minutes
+              value: "-00:30:00"
+
+mode: queued
+max: 10
+max_exceeded: silent # a value changing faster than it goes out
+
+triggers:
+  # Once HA has started: its integrations' entities are there by then, or soon after (see the wait below).
+  - trigger: event
+    event_type: homeassistant_started
+    id: start
+  - trigger: event
+    event_type: automation_reloaded
+    id: list
+  - trigger: time
+    at:
+      entity_id: !input next_sync
+      offset: !input lead
+    id: sync
+  - trigger: state
+    entity_id: !input entities
+    to: null
+    id: change
+
+variables:
+  next_sync: !input next_sync
+  chosen: !input entities
+  overrides: !input overrides
+  # The display's id from its MQTT device: its first identifier, reflbo-xxxx.
+  board: >-
+    {% set ns = namespace(id='') %}
+    {% for i in device_attr(device_id(next_sync), 'identifiers') or [] %}
+      {% if i[0] == 'mqtt' and ns.id == '' %}{% set ns.id = i[1] %}{% endif %}
+    {% endfor %}
+    {{ ns.id }}
+  # Live: sync mode Always, or no next sync (manual, or before the first): each change goes out.
+  live: >-
+    {% set ns = namespace(mode='') %}
+    {% for x in device_entities(device_id(next_sync)) or [] %}
+      {% if x.startswith('select.') and 'manual' in (state_attr(x, 'options') or []) %}
+        {% set ns.mode = states(x) %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.mode == 'always' or not has_value(next_sync) }}
+
+conditions:
+  - condition: template
+    value_template: "{{ board != '' }}"
+  - condition: template # a change goes out live only
+    value_template: "{{ trigger.id != 'change' or live }}"
+
+actions:
+  # At HA's start an integration may add its entities late; a list sent before they exist would make a number a
+  # text without its unit. So the list waits for every entity, up to 10 minutes; past that the broker keeps the
+  # list it has.
+  - if:
+      - condition: trigger
+        id: start
+    then:
+      - wait_template: >-
+          {% set ns = namespace(missing=0) %}
+          {% for e in (chosen if chosen is list else [chosen])[:32] %}
+            {% if states[e.split('.')[0]][e.split('.')[1]] is none %}{% set ns.missing = ns.missing + 1 %}{% endif %}
+          {% endfor %}
+          {{ ns.missing == 0 }}
+        timeout: "00:10:00"
+        continue_on_timeout: false
+  - variables:
+      # Each entity's field: [entity, key, kind] in `pairs`, the display's list in `fields`. Keys as the display takes
+      # them (a-z, 0-9 and _, 1-23 characters), _2 and on for a clash; 32 at most, as the display refuses more. Labels
+      # and units cut to the display's 23 and 7 bytes at a character, so the list fits its buffer.
+      built: >-
+        {% macro cut(text, max) %}{% set c = namespace(t=text) %}{% for _ in range(text | length) %}{% set q = c.t
+        | urlencode %}{% if (q | length) - 2 * q.count('%') > max %}{% set c.t = c.t[:-1] %}{% endif %}{% endfor
+        %}{{ c.t }}{% endmacro %}
+        {% set ns = namespace(fields=[], pairs=[], used=[]) %}
+        {% for e in (chosen if chosen is list else [chosen])[:32] %}
+          {% set o = overrides[e] if overrides is mapping and e in overrides and overrides[e] is mapping else {} %}
+          {% set base = ((o.key if o.key is defined else e.split('.')[1]) | string | lower
+                         | regex_replace('[^a-z0-9_]', '_'))[:23] %}
+          {% set base = base if base else 'field' %}
+          {% set k = namespace(key=base, n=2) %}
+          {% for _ in range(9) %}
+            {% if k.key in ns.used %}{% set k.key = base[:21] ~ '_' ~ k.n %}{% set k.n = k.n + 1 %}{% endif %}
+          {% endfor %}
+          {% set ns.used = ns.used + [k.key] %}
+          {% set kind = o.kind if o.kind is defined and o.kind in ['number', 'text', 'time']
+                        else 'time' if state_attr(e, 'device_class') == 'timestamp'
+                        else 'number' if is_number(states(e)) or state_attr(e, 'unit_of_measurement') is not none
+                                         or state_attr(e, 'state_class') is not none
+                        else 'text' %}
+          {% set label = (o.label if o.label is defined else state_attr(e, 'friendly_name') or k.key) | string %}
+          {% set f = dict(key=k.key, topic='reflbo/' ~ board ~ '/ha/' ~ k.key, kind=kind, label=cut(label, 23)) %}
+          {% set unit = o.unit if o.unit is defined else state_attr(e, 'unit_of_measurement') %}
+          {% set f = dict(f, unit=cut(unit | string, 7)) if unit is not none and unit != '' else f %}
+          {% set f = dict(f, precision=o.decimals | int) if o.decimals is defined and is_number(o.decimals) else f %}
+          {% set f = dict(f, ttl_s=o.ttl_s | int) if o.ttl_s is defined and is_number(o.ttl_s) else f %}
+          {% set f = dict(f, place=o.place) if o.place is defined else f %}
+          {% set ns.fields = ns.fields + [f] %}
+          {% set ns.pairs = ns.pairs + [dict(entity=e, key=k.key, kind=kind)] %}
+        {% endfor %}
+        {{ dict(fields=ns.fields, pairs=ns.pairs) | to_json }}
+  - choose:
+      - conditions:
+          - condition: trigger
+            id:
+              - list
+              - start
+        sequence:
+          - action: mqtt.publish
+            continue_on_error: true
+            data:
+              topic: "reflbo/{{ board }}/fields/ha"
+              payload: "{{ dict(schema=1, fields=built.fields) | to_json }}"
+              qos: 1
+              retain: true
+      - conditions:
+          - condition: trigger
+            id: change
+          - condition: template
+            value_template: "{{ built.pairs | selectattr('entity', 'eq', trigger.entity_id) | list | count > 0 }}"
+        sequence:
+          - variables:
+              one: "{{ (built.pairs | selectattr('entity', 'eq', trigger.entity_id) | first) }}"
+          - action: mqtt.publish
+            continue_on_error: true
+            data:
+              topic: "reflbo/{{ board }}/ha/{{ one.key }}"
+              payload: "{{ state_translated(one.entity) if one.kind == 'text' else states(one.entity) }}"
+              qos: 1
+              retain: true
+  # The values: before each sync, and after the list (its new fields' topics are subscribed in the same session).
+  - if:
+      - condition: trigger
+        id:
+          - list
+          - start
+          - sync
+    then:
+      - repeat:
+          for_each: "{{ built.pairs }}"
+          sequence:
+            - action: mqtt.publish
+              continue_on_error: true
+              data:
+                topic: "reflbo/{{ board }}/ha/{{ repeat.item.key }}"
+                payload: >-
+                  {{ state_translated(repeat.item.entity) if repeat.item.kind == 'text' else states(repeat.item.entity) }}
+                qos: 1
+                retain: true

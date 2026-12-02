@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "energy_mqtt.h"
+#include "ha_list.h"
 #include "ha_mqtt.h"
 #include "ha_session.h"
 #include "ha_store.h"
@@ -20,6 +21,7 @@
 #include "storage.h"
 #include "sync_plan.h"
 #include "timekeeping.h"
+#include "ui_preset.h"
 
 /* MQTT and Home Assistant on the app's side (spec §12, D32): the client's hooks, the sync's step, sync mode
  * `always`'s connection and its state, the mapped fields' values and the message, the key presses HA hears,
@@ -42,6 +44,13 @@ static bool s_keeping;           /* sync mode `always` keeps the client */
 static const sync_report_t *volatile s_so_far; /* D41: the running sync's report, during its MQTT step */
 
 static void publish_state(int64_t now);
+static void on_list(const char *payload, size_t len);
+static int64_t s_command_ms; /* app_uptime_ms() of the last command applied */
+
+int64_t app_mqtt_last_command_ms(void)
+{
+    return s_command_ms;
+}
 static bool s_energy_pending;    /* sync mode `always`: a value of the house's energy came since its last reading */
 static int64_t s_energy_ms;      /* app_uptime_ms() of that reading; 0 for none */
 static int64_t s_published_ms = -1;
@@ -54,7 +63,16 @@ EXT_RAM_BSS_ATTR static char s_published[HA_STATE_MAX]; /* the last state that w
  * FAST (spec §6, M8); its own seal (ha_store_seal()). */
 static RTC_DATA_ATTR ha_store_t s_store;
 _Static_assert(sizeof(ha_store_t) <= 4096, "the MQTT values' RTC block is at most 4 KB");
-EXT_RAM_BSS_ATTR static ha_fields_t s_fields; /* the mappings, read once a boot when something needs them */
+EXT_RAM_BSS_ATTR static ha_fields_t s_fields; /* the page's and HA's merged, read once a boot when something needs them */
+EXT_RAM_BSS_ATTR static ha_fields_t s_page;   /* the page's own (mqtt_fields.json) */
+EXT_RAM_BSS_ATTR static ha_list_t s_ha;       /* HA's list and its places (D48, mqtt_fields_ha.json) */
+static uint32_t s_ha_hash;                    /* of HA's list as it came; 0 for none */
+static uint32_t s_from_ha;                    /* bit i: s_fields.field[i] is HA's */
+static char s_ha_left[112];                   /* the HA fields the merge left out, for the page and the console */
+static char s_ha_note[144];                   /* the last list from HA: why it was refused, or the places it left out */
+static SemaphoreHandle_t s_list_lock;         /* s_list_in: the client's task writes, the app task reads */
+EXT_RAM_BSS_ATTR static char s_list_in[8193];
+static size_t s_list_len;
 EXT_RAM_BSS_ATTR static char s_fields_json[HA_FIELDS_JSON_MAX];
 static bool s_fields_loaded, s_fields_sent;
 
@@ -120,7 +138,31 @@ static bool parse_fields(const char *text, void *ctx)
     return true;
 }
 
-/* The mappings in /fs/cfg/mqtt_fields.json (spec §12.5), once a boot; none if it is missing or invalid. */
+static bool parse_ha_list(const char *text, void *ctx)
+{
+    char err[96];
+    if (!ha_list_from_json(text, ctx, err, sizeof(err))) {
+        ESP_LOGW(TAG, "%s: %s", STORAGE_MQTT_FIELDS_HA_PATH, err);
+        return false;
+    }
+    s_ha_hash = ha_list_hash(text, strlen(text)); /* the file is the list as it came */
+    return true;
+}
+
+/* The page's fields, then HA's (D48): into s_fields, which the store and the client follow. */
+static void merge_fields(void)
+{
+    char why[64];
+    int dropped = ha_fields_merge(&s_page, &s_ha.fields, &s_fields, &s_from_ha, why, sizeof(why));
+    s_ha_left[0] = '\0';
+    if (dropped > 0) {
+        snprintf(s_ha_left, sizeof(s_ha_left), "%d of its fields left out (%s)", dropped, why);
+        ESP_LOGW(TAG, "%d of HA's fields left out (%s)", dropped, why);
+    }
+}
+
+/* The mappings in /fs/cfg/mqtt_fields.json and HA's in mqtt_fields_ha.json (spec §12.5, §12.12), once a boot; none
+ * for a file missing or invalid. */
 static void load_fields(void)
 {
     if (s_fields_loaded) {
@@ -130,17 +172,27 @@ static void load_fields(void)
     bool from_backup = false;
     esp_err_t err = storage_init(); /* not mounted yet after a routine deep-sleep wake */
     if (err == ESP_OK) {
-        err = storage_load(STORAGE_MQTT_FIELDS_PATH, s_fields_json, sizeof(s_fields_json), parse_fields, &s_fields,
+        err = storage_load(STORAGE_MQTT_FIELDS_PATH, s_fields_json, sizeof(s_fields_json), parse_fields, &s_page,
                            &from_backup);
     }
     if (err == ESP_OK) {
-        ESP_LOGI(TAG, "%d MQTT fields%s", s_fields.count, from_backup ? ", from the backup" : "");
+        ESP_LOGI(TAG, "%d MQTT fields%s", s_page.count, from_backup ? ", from the backup" : "");
     } else {
-        memset(&s_fields, 0, sizeof(s_fields)); /* a failed parse may have left it half-written */
+        memset(&s_page, 0, sizeof(s_page)); /* a failed parse may have left it half-written */
         if (err != ESP_ERR_NOT_FOUND) {
             ESP_LOGW(TAG, "MQTT fields: %s; none", esp_err_to_name(err));
         }
     }
+    err = storage_ready() ? storage_load(STORAGE_MQTT_FIELDS_HA_PATH, s_fields_json, sizeof(s_fields_json),
+                                         parse_ha_list, &s_ha, &from_backup)
+                          : ESP_ERR_INVALID_STATE;
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "%d fields from Home Assistant", s_ha.fields.count);
+    } else {
+        memset(&s_ha, 0, sizeof(s_ha));
+        s_ha_hash = 0;
+    }
+    merge_fields();
 }
 
 void app_mqtt_boot(bool warm)
@@ -423,6 +475,7 @@ static bool apply_setting(const command_t *c)
 static void apply_command(void *arg)
 {
     command_t *c = arg;
+    s_command_ms = app_uptime_ms(); /* Wi-Fi a change takes away waits for the new state (app_sync_wifi_check()) */
     const ui_presets_t *p = app_presets();
     bool always = app_settings()->sync_mode == SETTINGS_SYNC_ALWAYS;
     if ((c->cmd == HA_CMD_NEXT || c->cmd == HA_CMD_SYNC) && !c->press) {
@@ -620,10 +673,11 @@ static void on_status(void)
 static void start(void)
 {
     if (!s_started) {
-        static const ha_hooks_t k_hooks = { .command = on_command, .value = on_value, .status = on_status,
-                                            .payloads = on_payloads };
+        static const ha_hooks_t k_hooks = { .command = on_command, .value = on_value, .list = on_list,
+                                            .status = on_status, .payloads = on_payloads };
         s_stage_lock = s_stage_lock != NULL ? s_stage_lock : xSemaphoreCreateMutex();
-        esp_err_t err = s_stage_lock != NULL ? ha_mqtt_init(&k_hooks) : ESP_ERR_NO_MEM;
+        s_list_lock = s_list_lock != NULL ? s_list_lock : xSemaphoreCreateMutex();
+        esp_err_t err = s_stage_lock != NULL && s_list_lock != NULL ? ha_mqtt_init(&k_hooks) : ESP_ERR_NO_MEM;
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "the client didn't start: %s", esp_err_to_name(err));
             return;
@@ -831,12 +885,112 @@ void app_mqtt_status(app_mqtt_status_t *out)
 size_t app_mqtt_fields_json(char *out, size_t size)
 {
     load_fields();
-    return ha_fields_to_json(&s_fields, out, size);
+    return ha_fields_to_json(&s_page, out, size); /* the page's own: HA's come apart (app_mqtt_ha_json()) */
+}
+
+/* What HA's list left out, or why the last one was refused: "" when nothing. */
+static const char *ha_note(void)
+{
+    static char note[sizeof(s_ha_left) + sizeof(s_ha_note) + 2];
+    snprintf(note, sizeof(note), "%s%s%s", s_ha_note, s_ha_note[0] && s_ha_left[0] ? "; " : "", s_ha_left);
+    return note;
+}
+
+size_t app_mqtt_ha_json(char *out, size_t size)
+{
+    load_fields();
+    return ha_list_to_json(&s_ha, ha_note(), out, size);
+}
+
+/* On the app task (D48, spec §12.12): HA's field list, as it came. The same list again writes nothing; a new one is
+ * saved, merged after the page's fields, subscribed in the same session, and its places put in the presets. */
+static void apply_list(void *arg)
+{
+    (void)arg;
+    EXT_RAM_BSS_ATTR static char text[sizeof(s_list_in)];
+    EXT_RAM_BSS_ATTR static ha_list_t next, before;
+    EXT_RAM_BSS_ATTR static ui_presets_t presets;
+    xSemaphoreTake(s_list_lock, portMAX_DELAY);
+    size_t len = s_list_len;
+    memcpy(text, s_list_in, len);
+    xSemaphoreGive(s_list_lock);
+    text[len] = '\0';
+    load_fields();
+    uint32_t hash = ha_list_hash(text, len);
+    char err[96];
+    if (hash == s_ha_hash) {
+        ha_mqtt_list_done(); /* the same list: nothing to write */
+        return;
+    }
+    if (!ha_list_from_json(text, &next, err, sizeof(err))) {
+        snprintf(s_ha_note, sizeof(s_ha_note), "its last list was refused: %s", err); /* the one before stays */
+        ESP_LOGW(TAG, "HA's field list refused: %s", err);
+        ha_mqtt_list_done();
+        return;
+    }
+    esp_err_t e = storage_init();
+    if (e == ESP_OK) {
+        e = storage_write_atomic(STORAGE_MQTT_FIELDS_HA_PATH, text, len); /* an empty file is an empty list */
+    }
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "%s: %s; HA's fields kept until a restart", STORAGE_MQTT_FIELDS_HA_PATH, esp_err_to_name(e));
+    }
+    before = s_ha;
+    s_ha = next;
+    s_ha_hash = hash;
+    merge_fields();
+    ha_store_rebuild(&s_store, &s_fields);
+    if (s_started) {
+        ha_mqtt_set_fields(&s_fields); /* the session's collect subscribes to them at once */
+    }
+    presets = *app_presets();
+    int refused = 0;
+    if (ui_presets_apply_places(&presets, before.place, before.place_count, s_ha.place, s_ha.place_count, &refused,
+                                err, sizeof(err))) {
+        app_ui_replace_presets(&presets); /* saved, and drawn */
+    }
+    s_ha_note[0] = '\0';
+    if (refused > 0) {
+        snprintf(s_ha_note, sizeof(s_ha_note), "%d of its places left out (%s)", refused, err);
+        ESP_LOGW(TAG, "%d of HA's places left out (%s)", refused, err);
+    }
+    ESP_LOGI(TAG, "HA's field list: %d fields, %d places", s_ha.fields.count, s_ha.place_count);
+    ha_mqtt_list_done();
+    app_ui_render();
+}
+
+/* On the app task: a list too long to take, by its length. */
+static void list_too_long(void *arg)
+{
+    snprintf(s_ha_note, sizeof(s_ha_note), "its last list was refused: %u bytes, at most %u",
+             (unsigned)(uintptr_t)arg, (unsigned)sizeof(s_list_in) - 1);
+    ha_mqtt_list_done();
+}
+
+/* On the client's task: HA's list, copied for the app task, the latest one winning. */
+static void on_list(const char *payload, size_t len)
+{
+    if (payload == NULL || len >= sizeof(s_list_in)) {
+        ESP_LOGW(TAG, "HA's field list: %u bytes is too long; ignored", (unsigned)len);
+        if (app_post(list_too_long, (void *)(uintptr_t)len) != ESP_OK) {
+            ha_mqtt_list_done();
+        }
+        return;
+    }
+    xSemaphoreTake(s_list_lock, portMAX_DELAY);
+    memcpy(s_list_in, payload, len);
+    s_list_len = len;
+    xSemaphoreGive(s_list_lock);
+    if (app_post(apply_list, NULL) != ESP_OK) {
+        ESP_LOGW(TAG, "the app is busy: HA's field list waits for the next session");
+        ha_mqtt_list_done();
+    }
 }
 
 /* PUT /api/mqtt_fields, a restore (spec §12.5): saved, then the values, the client and the screen follow. */
 esp_err_t app_mqtt_replace_fields(const ha_fields_t *f)
 {
+    load_fields(); /* HA's, to merge with */
     size_t n = ha_fields_to_json(f, s_fields_json, sizeof(s_fields_json));
     esp_err_t err = n == 0 ? ESP_ERR_INVALID_SIZE : storage_init();
     if (err == ESP_OK) {
@@ -846,16 +1000,16 @@ esp_err_t app_mqtt_replace_fields(const ha_fields_t *f)
         ESP_LOGE(TAG, "saving the MQTT fields: %s", esp_err_to_name(err));
         return err;
     }
-    if (f != &s_fields) {
-        s_fields = *f;
+    if (f != &s_page) {
+        s_page = *f;
     }
-    s_fields_loaded = true;
+    merge_fields();
     ha_store_rebuild(&s_store, &s_fields); /* a key with the same kind keeps its value */
     s_fields_sent = s_started;
     if (s_started) {
         ha_mqtt_set_fields(&s_fields); /* a kept connection subscribes to them at once */
     }
-    ESP_LOGI(TAG, "%d MQTT fields saved", s_fields.count);
+    ESP_LOGI(TAG, "%d MQTT fields saved", s_page.count);
     app_ui_render();
     return ESP_OK;
 }
@@ -947,13 +1101,17 @@ void app_mqtt_print_status(void)
     }
     load_fields();
     const ha_store_t *st = app_mqtt_store();
-    printf("%d of %d fields mapped; values stale by default after %lu s%s\n", s_fields.count, HA_FIELDS_MAX,
+    printf("%d of %d fields mapped, %d from Home Assistant with %d places; values stale by default after %lu s%s\n",
+           s_fields.count, HA_FIELDS_MAX, __builtin_popcount(s_from_ha), s_ha.place_count,
            (unsigned long)st->default_ttl_s, st->default_ttl_s == 0 ? " (never)" : "");
+    if (ha_note()[0]) {
+        printf("Home Assistant's list: %s\n", ha_note());
+    }
     time_t now = time(NULL);
     for (int i = 0; i < s_fields.count; i++) {
         const ha_field_t *f = &s_fields.field[i];
-        printf("  mqtt.%-23s %-6s %s%s%s: ", f->key, ha_kind_name(f->kind), f->topic, f->json_path[0] ? " at " : "",
-               f->json_path);
+        printf("  mqtt.%-23s %-6s %s%s%s%s: ", f->key, ha_kind_name(f->kind), f->topic, f->json_path[0] ? " at " : "",
+               f->json_path, s_from_ha & (1u << i) ? " (HA)" : "");
         int k = ha_store_find(st, f->key);
         if (k < 0 || st->entry[k].updated == 0) {
             printf("no value\n");

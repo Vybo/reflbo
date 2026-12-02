@@ -4,7 +4,7 @@ Firmware for the Waveshare [ESP32-S3-RLCD-4.2](https://docs.waveshare.com/ESP32-
 
 <p align="center"><img src="docs/images/panel/hero.png" width="820" alt="Four dashboards: a large clock with the date, indoor temperature, humidity, the moon and the battery; the current weather with today's forecast and the next hours; a rain radar map of Czechia; a flight radar with aircraft around Brno"></p>
 
-**Status:** version 0.1.0-dev. Milestones M0 to M8 are built: dashboards and presets, the on-device menu, Wi-Fi with a web configurator, syncing, weather and air quality, both radars, layouts of your own down to the status bar's size, the solar forecast with the house's energy, presets that join the auto-cycle only at the hours you choose, live values from your Windows PC with charts, bars, rings and gauges for any number, and Home Assistant through MQTT: the device's sensors, preset, buttons and a message in HA, and HA's values on the dashboard (its checks with a real HA are under way). Audio and microSD come after. The **[user guide](docs/guide.md)** describes every feature.
+**Status:** version 0.1.0-dev. Milestones M0 to M8 are built: dashboards and presets, the on-device menu, Wi-Fi with a web configurator, syncing, weather and air quality, both radars, layouts of your own down to the status bar's size, the solar forecast with the house's energy, presets that join the auto-cycle only at the hours you choose, live values from your Windows PC with charts, bars, rings and gauges for any number, and Home Assistant through MQTT: the device's sensors, preset, buttons and a message in HA, and HA's values on the dashboard. Audio and microSD come after. The **[user guide](docs/guide.md)** describes every feature.
 
 ## Features
 
@@ -16,6 +16,9 @@ Firmware for the Waveshare [ESP32-S3-RLCD-4.2](https://docs.waveshare.com/ESP32-
 - **Flight radar.** Aircraft from adsb.fi around a point you choose, with the nearest one's route.
 - **Solar.** Your PV system's forecast for the day from Open-Meteo through the device's own model (no account), Forecast.Solar or Solcast, with a chart; the house's energy now from SolaX Cloud: solar output, the grid, the house, a home battery and today's totals.
 - **Your PC's sensors.** A small Windows tray app, [reflbo-stats](https://github.com/Vybo/reflbo-stats-win), reads HWiNFO Pro and streams the sensors you pick, a value a second; when a sync finds the PC on, the device can stay online and show a PC preset, and your dashboards come back when it sleeps.
+- **Home Assistant.** Through an MQTT broker, the device appears in HA by itself: its sensors, preset, buttons, settings and a message to show. HA's values show on the dashboard, and a blueprint chooses in HA which entities, and where:
+
+  [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FVybo%2Freflbo%2Fblob%2Fmain%2Fha%2Fblueprints%2Freflbo_fields.yaml)
 - **Charts, bars, rings and gauges.** Any number can show as a history chart (10 s to 24 h), a bar, a ring or a gauge, slot by slot.
 - **Only what you use.** Each step of the sync can be switched off, so services you don't use cost no requests.
 - **Battery first.** Wi-Fi only for a sync, once a day by default; light sleep between the minute updates; a battery gauge that can learn its cell.
@@ -85,6 +88,7 @@ The firmware wakes once a minute to redraw, about 60 ms each time, and turns Wi-
 - [Design spec](docs/specs/2026-09-25-firmware-design.md): the authoritative design, with every decision.
 - [Plans](docs/plans/): how each milestone was built.
 - [Power measurements](docs/power.md).
+- [The fields blueprint](ha/blueprints/reflbo_fields.yaml): Home Assistant's entities as the device's fields, and where they show.
 
 ## Build and flash
 
@@ -119,7 +123,7 @@ python3 tools/docs_images.py     # the panel images in docs/images from the gold
 | M6d: solar forecast and the house's energy (SolaX Cloud) | Built |
 | M6e: cycle windows per preset | Built |
 | M7: the PC's sensors, with charts, bars and gauges | Built |
-| M8: MQTT and Home Assistant | Built; checks with the owner's HA to come |
+| M8: MQTT and Home Assistant | Built and checked with Home Assistant |
 | M9: alarms and internet radio | Planned |
 | M10: microSD | Planned |
 

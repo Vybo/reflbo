@@ -341,7 +341,8 @@ bool app_mqtt_on(void);      /* on, with a broker */
 void app_mqtt_prepare(void); /* as a sync starts: the client, and the session's settings */
 esp_err_t app_mqtt_sync_step(const sync_report_t *so_far, int budget_ms, char *detail,
                              size_t size); /* sync_request_t.mqtt */
-void app_mqtt_tick(void);    /* sync mode `always`'s connection and state; call from the app loop */
+void app_mqtt_tick(void);
+int64_t app_mqtt_last_command_ms(void); /* app_uptime_ms() of the last command HA sent; 0 for none */    /* sync mode `always`'s connection and state; call from the app loop */
 int64_t app_mqtt_deadline_ms(void); /* app_uptime_ms() of its next look at the state; 0 when it keeps none */
 void app_mqtt_settings_changed(const settings_t *before); /* a kept connection starts again with them */
 void app_mqtt_password_changed(void);
@@ -373,6 +374,7 @@ typedef struct {
 } app_mqtt_status_t;
 void app_mqtt_status(app_mqtt_status_t *out);
 size_t app_mqtt_fields_json(char *out, size_t size);   /* mqtt_fields.json as saved; 0 if it doesn't fit */
+size_t app_mqtt_ha_json(char *out, size_t size);       /* HA's field list and places (D48); 0 if it doesn't fit */
 esp_err_t app_mqtt_replace_fields(const ha_fields_t *f);
 /* Starts a test connection with the saved settings: ESP_ERR_INVALID_ARG without a host, ESP_ERR_INVALID_STATE
  * while the board has only its own network; app_mqtt_status() reports how it went. */

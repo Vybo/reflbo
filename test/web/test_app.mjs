@@ -993,6 +993,18 @@ const ENERGY_MAPPINGS = { schema: 1, fields: [
 const mappedSolarDevice = (patches, settings = SOLAR_SETTINGS) =>
   solarDevice(patches, settings, { 'GET /api/mqtt_fields': () => reply(200, ENERGY_MAPPINGS) });
 
+test('the house\'s energy from MQTT also takes Home Assistant\'s number fields (D48)', async () => {
+  const ha = { schema: 1, fields: [{ key: 'house_load', topic: 'reflbo/x/ha/house_load', kind: 'number', label: 'House' },
+                                   { key: 'pv_power', topic: 'reflbo/x/ha/pv_power', kind: 'number', label: 'Twin' },
+                                   { key: 'gate', topic: 'reflbo/x/ha/gate', kind: 'text', label: 'Gate' }] };
+  const { ctx, main } = await load(solarDevice([], SOLAR_SETTINGS, {
+    'GET /api/mqtt_fields': () => reply(200, ENERGY_MAPPINGS), 'GET /api/mqtt_fields_ha': () => reply(200, ha) }));
+  await ctx.solarPage();
+  assert.deepEqual(below(inputNamed(main, 'Home')).filter((e) => e.tag === 'option').map(text),
+                   ['(none)', 'PV power (pv_power)', 'Grid power (grid_power)', 'PV today (pv_today)',
+                    'House (house_load, from Home Assistant)']); /* the page's pv_power wins, as on the board */
+});
+
 test('the house\'s energy from MQTT takes mapped number fields, its signs and its counters (D40)', async () => {
   const patches = [];
   const { ctx, main } = await load(mappedSolarDevice(patches));
@@ -1645,6 +1657,74 @@ function mqttDevice({ patches = [], puts = [], tests = [], status = () => mqttSt
 }
 
 const mappings = (main) => below(main).filter((e) => e.className === 'mapping');
+
+/* D48: HA's fields from its blueprint, listed with their places, read-only: they change in Home Assistant. */
+const HA_LIST = { schema: 1, fields: [{ key: 'outside', topic: 'reflbo/reflbo-bb94/ha/outside', kind: 'number',
+  label: 'Outside', unit: '°C', place: [{ preset: 'weather', slot: 's1', show: 'chart' }, { preset: 'home', cell: 2 }] }] };
+
+test('the MQTT page lists the fields from Home Assistant, read-only', async () => {
+  const device = mqttDevice();
+  device['GET /api/mqtt_fields_ha'] = () => reply(200, JSON.parse(JSON.stringify(HA_LIST)));
+  const { ctx, main } = await load(device);
+  await ctx.mqttPage();
+  const texts = below(main).map(text);
+  assert.ok(texts.includes('From Home Assistant'), 'its card');
+  assert.ok(texts.some((t) => t.includes('mqtt.outside') && t.includes('Outside')), texts.join(' | '));
+  assert.ok(texts.some((t) => t.includes('weather s1 (chart)') && t.includes('home cell 2')), texts.join(' | '));
+  assert.equal(mappings(main).length, 1, 'only the page\'s own field is editable');
+});
+
+test('the MQTT page shows no Home Assistant card without its list', async () => {
+  const { ctx, main } = await load(mqttDevice()); /* a device without the route: an older image */
+  await ctx.mqttPage();
+  assert.ok(!below(main).map(text).includes('From Home Assistant'));
+});
+
+test('the MQTT page says what Home Assistant\'s last list left out, or why it was refused', async () => {
+  const device = mqttDevice();
+  device['GET /api/mqtt_fields_ha'] = () => reply(200, { schema: 1, fields: [],
+    note: 'its last list was refused: field t: a cell is 1 to 24' });
+  const { ctx, main } = await load(device);
+  await ctx.mqttPage();
+  const texts = below(main).map(text);
+  assert.ok(texts.includes('From Home Assistant'), 'the card, though it has no fields');
+  assert.ok(texts.some((t) => t === 'Home Assistant: its last list was refused: field t: a cell is 1 to 24.'), texts.join(' | '));
+});
+
+test('a slot Home Assistant places is read-only in the editor', async () => {
+  const saved = [];
+  const device = presetDevice(saved, (doc) => { doc.presets[1].slots.s1 = 'mqtt.outside'; }); /* the board put it there */
+  device['GET /api/mqtt_fields_ha'] = () => reply(200, JSON.parse(JSON.stringify(HA_LIST)));
+  const { ctx, main } = await load(device);
+  await ctx.presetsPage(); /* Weather, the active one */
+  const slotOf = (id) => below(main).find((e) => e.className === 'slot' && e.children.some((x) => x.tag === 'label'
+    && text(x).startsWith(`${id} `)));
+  const s1 = slotOf('s1'), main1 = slotOf('main');
+  assert.ok(s1 && main1, 'the slots');
+  assert.ok(below(s1).filter((e) => e.tag === 'select').every((e) => e.disabled), 'its field is HA\'s');
+  assert.ok(below(s1).map(text).some((t) => t.includes('From Home Assistant')), 'the note');
+  assert.ok(!below(main1).find((e) => e.tag === 'select').disabled, 'a slot HA doesn\'t place stays editable');
+  const refused = presetDevice(saved); /* s1 still shows the page's field: the board left the place out */
+  refused['GET /api/mqtt_fields_ha'] = () => reply(200, JSON.parse(JSON.stringify(HA_LIST)));
+  const again = await load(refused);
+  await again.ctx.presetsPage();
+  const s1r = below(again.main).find((e) => e.className === 'slot' && text(e.children[0]).startsWith('s1 '));
+  assert.ok(!below(s1r).find((e) => e.tag === 'select').disabled, 'a place the board refused stays editable');
+});
+
+test('a cell Home Assistant places is read-only, its neighbour not', async () => {
+  const device = splitDevice([], { split: 'columns', ratio: '1/2', line: true, a: { field: 'env.temp' },
+                                   b: { field: 'mqtt.outside' } }); /* HA's list: home cell 2 */
+  device['GET /api/mqtt_fields_ha'] = () => reply(200, JSON.parse(JSON.stringify(HA_LIST)));
+  const { ctx, main } = await load(device);
+  await ctx.presetsPage();
+  const cells = below(main).filter((e) => e.className === 'cell');
+  const select = (c) => below(c).find((e) => e.tag === 'select');
+  assert.equal(cells.length, 2);
+  assert.ok(!select(cells[0]).disabled, 'cell 1 is the page\'s');
+  assert.ok(select(cells[1]).disabled, 'cell 2 is HA\'s');
+  assert.ok(below(cells[1]).map(text).some((t) => t.includes('From Home Assistant')), 'the note');
+});
 
 test('the MQTT page keeps the saved password unless one is typed', async () => {
   const patches = [];

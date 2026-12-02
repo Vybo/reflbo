@@ -1,0 +1,2 @@
+# Home Assistant core and its test helpers, for ha/tests (not part of ctest). The helper pins the matching core.
+pytest-homeassistant-custom-component==0.13.316

@@ -735,6 +735,8 @@ void app_web_api(const char *method, const char *path, const char *query, const 
         }
     } else if (strcmp(path, "/api/mqtt_fields") == 0 && get) { /* spec §10.3, M8 */
         reply_text(reply, out, size, app_mqtt_fields_json((char *)out, size));
+    } else if (strcmp(path, "/api/mqtt_fields_ha") == 0 && get) { /* spec §12.12, D48: read-only, HA sends it */
+        reply_text(reply, out, size, app_mqtt_ha_json((char *)out, size));
     } else if (strcmp(path, "/api/mqtt_fields") == 0 && strcmp(method, "PUT") == 0) {
         if (!ha_fields_from_json(body, &mqtt_fields, err, sizeof(err))) {
             reply_error(reply, out, size, 400, err);

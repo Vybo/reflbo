@@ -42,6 +42,12 @@ static bool s_keeping;           /* sync mode `always` keeps the client */
 static const sync_report_t *volatile s_so_far; /* D41: the running sync's report, during its MQTT step */
 
 static void publish_state(int64_t now);
+static int64_t s_command_ms; /* app_uptime_ms() of the last command applied */
+
+int64_t app_mqtt_last_command_ms(void)
+{
+    return s_command_ms;
+}
 static bool s_energy_pending;    /* sync mode `always`: a value of the house's energy came since its last reading */
 static int64_t s_energy_ms;      /* app_uptime_ms() of that reading; 0 for none */
 static int64_t s_published_ms = -1;
@@ -423,6 +429,7 @@ static bool apply_setting(const command_t *c)
 static void apply_command(void *arg)
 {
     command_t *c = arg;
+    s_command_ms = app_uptime_ms(); /* Wi-Fi a change takes away waits for the new state (app_sync_wifi_check()) */
     const ui_presets_t *p = app_presets();
     bool always = app_settings()->sync_mode == SETTINGS_SYNC_ALWAYS;
     if ((c->cmd == HA_CMD_NEXT || c->cmd == HA_CMD_SYNC) && !c->press) {

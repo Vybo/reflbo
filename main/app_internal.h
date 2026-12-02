@@ -341,7 +341,8 @@ bool app_mqtt_on(void);      /* on, with a broker */
 void app_mqtt_prepare(void); /* as a sync starts: the client, and the session's settings */
 esp_err_t app_mqtt_sync_step(const sync_report_t *so_far, int budget_ms, char *detail,
                              size_t size); /* sync_request_t.mqtt */
-void app_mqtt_tick(void);    /* sync mode `always`'s connection and state; call from the app loop */
+void app_mqtt_tick(void);
+int64_t app_mqtt_last_command_ms(void); /* app_uptime_ms() of the last command HA sent; 0 for none */    /* sync mode `always`'s connection and state; call from the app loop */
 int64_t app_mqtt_deadline_ms(void); /* app_uptime_ms() of its next look at the state; 0 when it keeps none */
 void app_mqtt_settings_changed(const settings_t *before); /* a kept connection starts again with them */
 void app_mqtt_password_changed(void);

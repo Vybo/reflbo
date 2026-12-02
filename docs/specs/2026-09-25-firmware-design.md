@@ -87,6 +87,7 @@ reflbo turns the Waveshare ESP32-S3-RLCD-4.2 into a battery-powered desk display
 | D45 | Owner, 2026-10-21 (M7's final review): leaving sync mode `always` by hand during a PC session (BOOT double, the menu, the Sync page) ends the session at once; Wi-Fi goes with the owner's mode, and the session's preset comes back if it is still on screen; `always` turned on again by hand is the owner's own (§12a.4) | Your hand wins: a session must not keep Wi-Fi on for hours after the owner has turned it off |
 | D46 | Owner, 2026-10-21: reflbo, the PC app and the T5 fork become GPL-3.0-only, in place of Apache-2.0 (D8); versions up to the switch stay Apache-2.0. The firmware's `NOTICE` adds a permission under GPL §7 to link with the libraries ESP-IDF ships in object form only (Wi-Fi, PHY, Bluetooth, coexistence); the PC app needs none | The owner's choice. Every third-party part fits: Apache-2.0, MIT, ISC, BSD, LGPL-3.0 and CC BY 4.0 combine with GPL-3.0 (Apache-2.0 only with version 3), public-domain data has no terms, and the fonts' licences allow bundling with any software. ESP-IDF's Wi-Fi and PHY libraries come without source, which GPL-3.0 would otherwise ask of anyone passing on a build |
 | D47 | Owner, 2026-11-30 (after M8's merge): Home Assistant can change settings, not layouts: auto-cycle on or off and its interval, the sync mode and the interval mode's minutes, quiet hours on or off, the preset schedule on or off (its night sleep with it), the display update interval, and each preset in or out of the auto-cycle (§12.2–§12.4); applied as the page applies them, at the next sync or at once in sync mode `always`; built before M8's board checks | The device's everyday switches from HA's dashboards and automations, without opening its page |
+| D48 | Owner, 2026-12-02: Home Assistant defines MQTT fields too, through a blueprint in this repository (§12.12): it publishes the field list when its automation is saved and the values just before the board's next sync (live in sync mode `always`); HA's fields sit beside the page's, read-only there; non-numeric states go as HA's translated words; per-entity overrides, which can also place a field in a preset's slot or cell, as a value or a visual. Whole presets from HA (an exported preset carried by HA) are declined; a layout editor in HA (a custom integration or card) waits for later (§19) | The dashboard's data chosen where the data lives, in HA's own UI, without editing mappings on the device |
 
 ### 1.3 Out of scope for v1
 
@@ -1085,6 +1086,8 @@ M7 (D5, D7, D32): the board publishes its state to Home Assistant through MQTT d
 | `homeassistant/<component>/<id>/<object>/config` | out | 1, retained | Discovery config |
 | `reflbo/<id>/cmd/<name>` | in | 1, not retained, persistent session | Command value (§12.4) |
 | `reflbo/<id>/action` | out | 0, not retained | A key press: `key_short` … `boot_long` (§12.8) |
+| `reflbo/<id>/fields/ha` | in | subscribed at QoS 1; the blueprint publishes it retained | HA's field list and placements (D48, §12.12) |
+| `reflbo/<id>/ha/<key>` | in | a mapped topic of HA's fields; the blueprint publishes them retained | A value of HA's field `<key>` (D48) |
 | Mapped field topics (§12.5) | in | subscribed at QoS 0 (as built, M8: no backlog in the persistent session; a re-subscribe brings the retained values again) | Value or JSON |
 
 State example:
@@ -1223,6 +1226,30 @@ A third source for the Energy layout, the `energy.*` fields and the chart's meas
 - **When:** after each sync's MQTT session (step 9, §9.3), which brought the retained values; the Energy step itself makes no request for this source. In sync mode `always`, whenever a mapped value arrives, at most once a minute: that also feeds the chart's measured bars. The 5-minute SolaX refresh doesn't run for it.
 - **Shown** as the other sources are; the Energy layout's corner reads "MQTT" and the reading's time. A failure (MQTT off, no session, no fresh values) shows on the Sync page and the Solar page and fails no sync (D36).
 - **The Solar page:** the source "MQTT (mapped fields)", a choice of the number mappings for each value, the two signs and the totals; a note that topics are mapped on the MQTT page first.
+
+### 12.12 Fields from Home Assistant (D48)
+
+HA chooses which of its entities the board shows, and where, through a blueprint kept in this repository (`ha/blueprints/reflbo_fields.yaml`, imported with HA's "Import blueprint" link). Layouts stay on the device page; HA fills their slots.
+
+**The blueprint.** An automation made from it has these inputs:
+- **Next sync**: the board's Next sync sensor (§12.3, a timestamp). The blueprint finds the board's device and its id from it, and its Sync mode entity (D47).
+- **Entities**: any number of HA entities, picked from one list.
+- **Overrides** (optional, an object keyed by entity id): `key`, `label`, `unit`, `decimals`, `kind` (`number`, `text`, `time`) and `ttl_s` replace what the blueprint derives; `place` lists where the field shows, up to 4 places: `{ preset: <id>, slot: <a fixed layout's slot, as presets.json names it: s2> }` or `{ preset: <id>, cell: <a split preset's cell, 1 to 24, in the editor's numbering> }`, with `show: value | chart | bar | ring | gauge` (`value` by default), and for a visual optionally `min`, `max` and a chart's `span_s` (24 h by default, as HA's values come about once a sync; 10 s to 24 h, D44).
+- **Lead**: how long before the board's next sync the values go out, 2–30 min, 2 by default (HA's time triggers fire on the minute, and its documentation advises no less than 2).
+
+What it derives for an entity without overrides: the key from its object id (`a`–`z`, `0`–`9` and `_`, cut to 23 bytes, `_2` and on for a clash), the label from its friendly name (cut to 23 bytes at a character), the unit from `unit_of_measurement`, and the kind: `time` for a timestamp sensor, `number` for a numeric state, else `text`.
+
+**What it publishes.**
+- **The field list**, retained at QoS 1 on `reflbo/<id>/fields/ha`, when HA starts and when automations are reloaded (saving the automation reloads it), never on a timer: `{"schema":1,"fields":[{"key":"outside","topic":"reflbo/<id>/ha/outside","kind":"number","label":"Outside","unit":"°C","decimals":1,"place":[{"preset":"home","slot":"s2","show":"chart"}]}]}`. An empty retained message, sent when the automation goes, clears HA's fields and their placements.
+- **The values**, retained at QoS 1 on `reflbo/<id>/ha/<key>`: all of them at the board's next sync minus the lead (a time trigger on the Next sync sensor with a negative offset), so the sync brings the newest; and each one as it changes while the board is in sync mode `always`, or when the board has no next sync (manual mode, or before its first). A number goes as HA's state; a timestamp as its ISO 8601 state; anything else as `state_translated`, HA's words in its own language (`unknown` and `unavailable` as they are, no value on the board, D40).
+
+**On the board.**
+- Each session subscribes to `fields/ha` with the rest (§9.3), and a kept connection keeps it. A list whose hash differs from the one in NVS (`sys/mqtt_hafh`) is checked with the MQTT page's rules (§12.5) and saved to `/fs/cfg/mqtt_fields_ha.json`; the same list again writes nothing. The new fields' topics are subscribed in the same session, so their retained values come in it.
+- HA's fields join the page's: the page's first, then HA's, 32 in all; an HA field whose key a page field has, or one past the 32nd, is left out and logged. The MQTT page lists HA's fields read-only, marked "from Home Assistant"; `mqtt status` marks them too. A backup leaves them out, as HA sends them again.
+- **Placements** apply when the list changes: each puts `mqtt.<key>` in the slot or cell, with its visual (D44; the range automatic unless `min` and `max` are given), checked as the editor checks a preset (the slot's kinds, a visual that fits); one that doesn't pass is left out and logged. A slot HA no longer places is emptied. `presets.json` is saved only when it changed. The preset editor shows HA's slots read-only, marked "from Home Assistant": changed in the blueprint, not on the page.
+- The board's MQTT buffer takes the largest list: 32 fields with their placements are about 6 KB.
+
+**Checks.** The blueprint's templates are tested against the owner's HA; the board's side by host tests (the list's parsing, the merge, the placements) and the board checks with the owner's HA (§12.10).
 
 ## 12a. The PC's sensors (M7, D44)
 
@@ -1516,7 +1543,7 @@ Verification levels (1–4) are defined in `AGENTS.md` §7. From r51 (D44) the P
 | M4 | Accepted (D18): a web UI password, instead of the admin PIN. Accepted (D19): config mode after a web restart, the clock set from the phone when lost, changing the password and logging out, a Device page. Still deferred: web UI translations |
 | M5 | Accepted (D25): quiet hours; air quality and pollen (Open-Meteo); RTC offset calibration. Still deferred: static IP |
 | M6 | Accepted (D22, D23, D24): the ADS-B flight radar (§19.1) and the weather radar (§19.2), on one map renderer; together about the size of M3a and M3b. Designed in §11.1–§11.4 (D27, D28), with three extras: rain in the next 2 hours, the last hour's loop, the nearest aircraft's route |
-| M8 | Accepted (D32): HA buttons (sync now, next preset); device triggers for key presses; an HA message entity. Accepted at the refresh (D40): an MQTT source for the house's energy; state labels; a time kind. Declined: the `pv.*` and `energy.*` values as HA sensors. Still deferred: MQTT over TLS; HA REST pull as an alternative source |
+| M8 | Accepted (D32): HA buttons (sync now, next preset); device triggers for key presses; an HA message entity. Accepted at the refresh (D40): an MQTT source for the house's energy; state labels; a time kind. Declined: the `pv.*` and `energy.*` values as HA sensors. Still deferred: MQTT over TLS; HA REST pull as an alternative source; a layout editor in HA, a custom integration or card (owner, 2026-12-02, D48) |
 | M6c, M6d | The owner's requests of 2026-10-04 (D33–D36), designed in §5.2, §5.3, §11.5 and §11.6. Still deferred: the SolaX dongle's local API; an MQTT source for the house's energy (with M7); the chart's past bars from SolaX's own 5-minute history of the day (the Developer API's `/openapi/v2/device/history_data`), one more request a sync, instead of a snapshot a sync (owner, 2026-10-06: an option for later) |
 | M6e, M8 | The owner's requests of 2026-10-09 (D41): cycle windows per preset (M6e, §5.4) and the sync's status to HA (M8, then called M7, §12.2, §12.3). Sync now from the menu was there already (Menu ▸ Sync) |
 | M7 | The owner's request of 2026-10-19 (D44): the PC's sensors over the LAN from a Windows tray app, Show as for every numeric field, the PC layout (§12a). Proposals to raise at its plan: the app on macOS and Linux with other sources; several PCs; a session that also starts from a button |
@@ -1713,3 +1740,4 @@ Owner question, 2026-10-01, after the flight radar; MeteoPlaneRadar shows one to
 | r61 | 2026-11-30 | D47: settings from Home Assistant (§12.2–§12.4) |
 | r62 | 2026-12-01 | Secrets, the MQTT password among them, take up to 127 bytes (§12.1); `sys/mqtt_cyc` (§14.2) |
 | r63 | 2026-12-02 | M8's board checks with the owner's HA: a command's Wi-Fi grace (§12.4); `stable-m8` is the stable firmware (§12.10, §18) |
+| r64 | 2026-12-02 | D48 designed: fields from Home Assistant through a blueprint (§12.2, §12.12, §19) |

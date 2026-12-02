@@ -1680,6 +1680,17 @@ test('the MQTT page shows no Home Assistant card without its list', async () => 
   assert.ok(!below(main).map(text).includes('From Home Assistant'));
 });
 
+test('the MQTT page says what Home Assistant\'s last list left out, or why it was refused', async () => {
+  const device = mqttDevice();
+  device['GET /api/mqtt_fields_ha'] = () => reply(200, { schema: 1, fields: [],
+    note: 'its last list was refused: field t: a cell is 1 to 24' });
+  const { ctx, main } = await load(device);
+  await ctx.mqttPage();
+  const texts = below(main).map(text);
+  assert.ok(texts.includes('From Home Assistant'), 'the card, though it has no fields');
+  assert.ok(texts.some((t) => t === 'Home Assistant: its last list was refused: field t: a cell is 1 to 24.'), texts.join(' | '));
+});
+
 test('a slot Home Assistant places is read-only in the editor', async () => {
   const saved = [];
   const device = presetDevice(saved, (doc) => { doc.presets[1].slots.s1 = 'mqtt.outside'; }); /* the board put it there */

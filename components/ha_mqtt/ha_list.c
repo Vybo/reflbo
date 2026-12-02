@@ -157,7 +157,7 @@ bool ha_list_from_json(const char *json, ha_list_t *out, char *err, size_t err_s
     return ok;
 }
 
-size_t ha_list_to_json(const ha_list_t *l, char *out, size_t size)
+size_t ha_list_to_json(const ha_list_t *l, const char *note, char *out, size_t size)
 {
     if (ha_fields_to_json(&l->fields, out, size) == 0) {
         return 0;
@@ -198,6 +198,9 @@ size_t ha_list_to_json(const ha_list_t *l, char *out, size_t size)
             }
             cJSON_AddItemToArray(places, o);
         }
+    }
+    if (note != NULL && note[0] != '\0') {
+        cJSON_AddStringToObject(root, "note", note);
     }
     bool ok = cJSON_PrintPreallocated(root, out, (int)size, false);
     cJSON_Delete(root);

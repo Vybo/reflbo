@@ -46,7 +46,7 @@ typedef struct {
     void (*value)(const char *key, const ha_value_t *v);
     /* HA's field list on reflbo/<id>/fields/ha (D48): copy it and hand it to the app task, which calls
      * ha_mqtt_list_done() once it has taken it */
-    void (*list)(const char *payload, size_t len);
+    void (*list)(const char *payload, size_t len); /* NULL: a list of `len` bytes, too long for the buffer */
     void (*status)(void); /* the connection came or went */
     /* Fills `out`; the client's task waits while the app task builds it. False if it couldn't. */
     bool (*payloads)(ha_payloads_t *out);

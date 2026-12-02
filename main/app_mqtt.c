@@ -68,6 +68,8 @@ EXT_RAM_BSS_ATTR static ha_fields_t s_page;   /* the page's own (mqtt_fields.jso
 EXT_RAM_BSS_ATTR static ha_list_t s_ha;       /* HA's list and its places (D48, mqtt_fields_ha.json) */
 static uint32_t s_ha_hash;                    /* of HA's list as it came; 0 for none */
 static uint32_t s_from_ha;                    /* bit i: s_fields.field[i] is HA's */
+static char s_ha_left[112];                   /* the HA fields the merge left out, for the page and the console */
+static char s_ha_note[144];                   /* the last list from HA: why it was refused, or the places it left out */
 static SemaphoreHandle_t s_list_lock;         /* s_list_in: the client's task writes, the app task reads */
 EXT_RAM_BSS_ATTR static char s_list_in[8193];
 static size_t s_list_len;
@@ -152,7 +154,9 @@ static void merge_fields(void)
 {
     char why[64];
     int dropped = ha_fields_merge(&s_page, &s_ha.fields, &s_fields, &s_from_ha, why, sizeof(why));
+    s_ha_left[0] = '\0';
     if (dropped > 0) {
+        snprintf(s_ha_left, sizeof(s_ha_left), "%d of its fields left out (%s)", dropped, why);
         ESP_LOGW(TAG, "%d of HA's fields left out (%s)", dropped, why);
     }
 }
@@ -884,10 +888,18 @@ size_t app_mqtt_fields_json(char *out, size_t size)
     return ha_fields_to_json(&s_page, out, size); /* the page's own: HA's come apart (app_mqtt_ha_json()) */
 }
 
+/* What HA's list left out, or why the last one was refused: "" when nothing. */
+static const char *ha_note(void)
+{
+    static char note[sizeof(s_ha_left) + sizeof(s_ha_note) + 2];
+    snprintf(note, sizeof(note), "%s%s%s", s_ha_note, s_ha_note[0] && s_ha_left[0] ? "; " : "", s_ha_left);
+    return note;
+}
+
 size_t app_mqtt_ha_json(char *out, size_t size)
 {
     load_fields();
-    return ha_list_to_json(&s_ha, out, size);
+    return ha_list_to_json(&s_ha, ha_note(), out, size);
 }
 
 /* On the app task (D48, spec §12.12): HA's field list, as it came. The same list again writes nothing; a new one is
@@ -911,6 +923,7 @@ static void apply_list(void *arg)
         return;
     }
     if (!ha_list_from_json(text, &next, err, sizeof(err))) {
+        snprintf(s_ha_note, sizeof(s_ha_note), "its last list was refused: %s", err); /* the one before stays */
         ESP_LOGW(TAG, "HA's field list refused: %s", err);
         ha_mqtt_list_done();
         return;
@@ -936,7 +949,9 @@ static void apply_list(void *arg)
                                 err, sizeof(err))) {
         app_ui_replace_presets(&presets); /* saved, and drawn */
     }
+    s_ha_note[0] = '\0';
     if (refused > 0) {
+        snprintf(s_ha_note, sizeof(s_ha_note), "%d of its places left out (%s)", refused, err);
         ESP_LOGW(TAG, "%d of HA's places left out (%s)", refused, err);
     }
     ESP_LOGI(TAG, "HA's field list: %d fields, %d places", s_ha.fields.count, s_ha.place_count);
@@ -944,12 +959,22 @@ static void apply_list(void *arg)
     app_ui_render();
 }
 
+/* On the app task: a list too long to take, by its length. */
+static void list_too_long(void *arg)
+{
+    snprintf(s_ha_note, sizeof(s_ha_note), "its last list was refused: %u bytes, at most %u",
+             (unsigned)(uintptr_t)arg, (unsigned)sizeof(s_list_in) - 1);
+    ha_mqtt_list_done();
+}
+
 /* On the client's task: HA's list, copied for the app task, the latest one winning. */
 static void on_list(const char *payload, size_t len)
 {
-    if (len >= sizeof(s_list_in)) {
+    if (payload == NULL || len >= sizeof(s_list_in)) {
         ESP_LOGW(TAG, "HA's field list: %u bytes is too long; ignored", (unsigned)len);
-        ha_mqtt_list_done();
+        if (app_post(list_too_long, (void *)(uintptr_t)len) != ESP_OK) {
+            ha_mqtt_list_done();
+        }
         return;
     }
     xSemaphoreTake(s_list_lock, portMAX_DELAY);
@@ -1079,6 +1104,9 @@ void app_mqtt_print_status(void)
     printf("%d of %d fields mapped, %d from Home Assistant with %d places; values stale by default after %lu s%s\n",
            s_fields.count, HA_FIELDS_MAX, __builtin_popcount(s_from_ha), s_ha.place_count,
            (unsigned long)st->default_ttl_s, st->default_ttl_s == 0 ? " (never)" : "");
+    if (ha_note()[0]) {
+        printf("Home Assistant's list: %s\n", ha_note());
+    }
     time_t now = time(NULL);
     for (int i = 0; i < s_fields.count; i++) {
         const ha_field_t *f = &s_fields.field[i];

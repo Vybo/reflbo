@@ -919,10 +919,11 @@ const haWhere = (q) => `${q.preset} ${q.slot || `cell ${q.cell}`}${q.show && q.s
 /* The fields Home Assistant's blueprint sends (D48, spec §12.12), with their places: read-only, changed in HA. */
 function haFieldsCard(ha, values) {
   const fields = ha.fields || [];
-  if (!fields.length) return null;
+  if (!fields.length && !ha.note) return null;
   return card('From Home Assistant',
     h('p', { class: 'muted small', text: 'The fields the reflbo blueprint\'s automation in Home Assistant sends, and ' +
       'where they show. Change them in that automation; a field here with the key of one above is left out.' }),
+    ha.note ? h('p', { class: 'bad', text: `Home Assistant: ${ha.note}.` }) : null,
     h('ul', { class: 'list' }, fields.map((f) => {
       const v = values[`mqtt.${f.key}`];
       return h('li', {}, h('b', { text: `mqtt.${f.key}` }), ` — ${f.label || f.key}${v && v.value ? ` · ${v.value}` : ''}`,

@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "cJSON.h"
 #include "ha_list.h"
 #include "unity.h"
 
@@ -157,7 +158,8 @@ static void test_the_list_round_trips(void)
                        "\"place\":[{\"preset\":\"home\",\"cell\":2,\"show\":\"ring\",\"max\":100}]}]}";
     TEST_ASSERT_TRUE_MESSAGE(parse(json), s_err);
     static char out[2048];
-    TEST_ASSERT_TRUE(ha_list_to_json(&s_l, out, sizeof(out)) > 0);
+    TEST_ASSERT_TRUE(ha_list_to_json(&s_l, NULL, out, sizeof(out)) > 0);
+    TEST_ASSERT_NULL(strstr(out, "note"));
     static ha_list_t back;
     TEST_ASSERT_TRUE_MESSAGE(ha_list_from_json(out, &back, s_err, sizeof(s_err)), out);
     TEST_ASSERT_EQUAL_UINT16(1, back.place_count);
@@ -166,6 +168,22 @@ static void test_the_list_round_trips(void)
     TEST_ASSERT_TRUE(back.place[0].has_max && !back.place[0].has_min);
     TEST_ASSERT_EQUAL_FLOAT(100.0f, back.place[0].max);
     TEST_ASSERT_EQUAL_STRING("outside", back.fields.field[0].key);
+}
+
+/* What the last list left out, for the page (spec §12.12): a note beside the fields, JSON-escaped. */
+static void test_the_list_carries_a_note(void)
+{
+    TEST_ASSERT_TRUE_MESSAGE(parse("{\"schema\":1,\"fields\":[]}"), s_err);
+    static char out[512];
+    const char *note = "list refused: field t: \"x\" isn't a key";
+    TEST_ASSERT_TRUE(ha_list_to_json(&s_l, note, out, sizeof(out)) > 0);
+    cJSON *root = cJSON_Parse(out);
+    TEST_ASSERT_NOT_NULL_MESSAGE(root, out);
+    TEST_ASSERT_EQUAL_STRING(note, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "note")));
+    TEST_ASSERT_EQUAL_INT(0, cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(root, "fields")));
+    cJSON_Delete(root);
+    TEST_ASSERT_TRUE(ha_list_to_json(&s_l, "", out, sizeof(out)) > 0);
+    TEST_ASSERT_NULL(strstr(out, "note"));
 }
 
 int main(void)
@@ -177,5 +195,6 @@ int main(void)
     RUN_TEST(test_the_page_fields_come_first);
     RUN_TEST(test_the_hash_follows_the_payload);
     RUN_TEST(test_the_list_round_trips);
+    RUN_TEST(test_the_list_carries_a_note);
     return UNITY_END();
 }

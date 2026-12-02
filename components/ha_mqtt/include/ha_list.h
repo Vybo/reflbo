@@ -51,8 +51,9 @@ typedef struct {
 /* Parses and checks the list; an empty payload is an empty list (the automation went). False with the reason in
  * `err` for a structural error, which refuses the list whole; *out then unspecified. */
 bool ha_list_from_json(const char *json, ha_list_t *out, char *err, size_t err_size);
-/* The list as the page reads it back: the fields in the page's format, each with its places. 0 if it doesn't fit. */
-size_t ha_list_to_json(const ha_list_t *l, char *out, size_t size);
+/* The list as the page reads it back: the fields in the page's format, each with its places, and `note` (what the
+ * last list left out, or why it was refused) unless NULL or "". 0 if it doesn't fit. */
+size_t ha_list_to_json(const ha_list_t *l, const char *note, char *out, size_t size);
 /* What NVS keeps of the list that went in last: never 0, NVS's "none". */
 uint32_t ha_list_hash(const char *payload, size_t len);
 /* The page's fields, then HA's: one of HA's whose key a page field has, or past the 32nd, is left out. Bit i of

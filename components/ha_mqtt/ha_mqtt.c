@@ -27,7 +27,7 @@ static const char *TAG = "ha_mqtt";
 #define QUEUE_DEPTH 8
 #define MQTT_TASK_STACK 8192 /* the values' JSON parses on it, 16 levels deep (M8 review): measure with `tasks` */
 #define MQTT_TASK_PRIORITY 3
-#define MQTT_BUFFER 8192 /* a payload longer than this is ignored: HA's field list is about 6 KB at most (D48) */
+#define MQTT_BUFFER 8192 /* longer payloads are ignored: HA's field list is 6 KB for 32 fields, more with places */
 #define MQTT_OUT_BUFFER 4096 /* the largest discovery config is 2.5 KB */
 #define KEEPALIVE_S 60
 #define CONNECT_MAX_MS 10000
@@ -148,15 +148,21 @@ static void error_detail(const esp_mqtt_error_codes_t *e, char *out, size_t size
 /* A message: a command, or a mapped topic's value for each field that reads it. */
 static void on_data(esp_mqtt_event_handle_t e)
 {
+    char list_topic[HA_TOPIC_MAX];
+    ha_topic(list_topic, sizeof(list_topic), s_conn.id, "fields/ha");
+    bool list = e->current_data_offset == 0 && (size_t)e->topic_len == strlen(list_topic) &&
+                memcmp(e->topic, list_topic, (size_t)e->topic_len) == 0;
     if (e->current_data_offset != 0 || e->data_len != e->total_data_len) {
         if (e->current_data_offset == 0) { /* its other pieces come without the topic */
             ESP_LOGW(TAG, "%.*s: %d bytes is too long; ignored", e->topic_len, e->topic, e->total_data_len);
+            if (list) { /* the page says why HA's fields didn't change */
+                s_list_pending = true;
+                s_hooks.list(NULL, (size_t)e->total_data_len);
+            }
         }
         return;
     }
-    char list_topic[HA_TOPIC_MAX];
-    ha_topic(list_topic, sizeof(list_topic), s_conn.id, "fields/ha");
-    if ((size_t)e->topic_len == strlen(list_topic) && memcmp(e->topic, list_topic, (size_t)e->topic_len) == 0) {
+    if (list) {
         s_list_pending = true; /* a session's collect waits for the app to take it (D48) */
         s_hooks.list(e->data, (size_t)e->data_len);
         return;

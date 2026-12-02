@@ -318,6 +318,37 @@ And the other way round, values from Home Assistant or any device that publishes
 
 **Fields from MQTT.** On the MQTT page, under **Fields**, each mapping has a key (`outdoor`, used as `mqtt.outdoor` in presets), the topic, optionally a path into a JSON payload (`temperature`), a label and unit, its kind (number, text or time), the decimals, how long a value stays fresh, and for a text the words its states show as (`on` → Open). HA's `unknown` and `unavailable` show as no value. Then pick `mqtt.<key>` for a slot in the preset editor, where the MQTT fields have a group of their own. A number can show as a chart, bar, ring or gauge too (see below); a chart takes a point each time a value arrives.
 
+**Fields from Home Assistant's blueprint.** Instead of mapping topics on the device, you can choose the entities in Home Assistant itself. Import the reflbo fields blueprint:
+
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FVybo%2Freflbo%2Fblob%2Fmain%2Fha%2Fblueprints%2Freflbo_fields.yaml)
+
+Then create an automation from it (Settings ▸ Automations & scenes ▸ Blueprints): pick the device's **Next sync** sensor, the **Entities** to show, and save. Each entity becomes `mqtt.<key>`, the key from its entity id (`sensor.outside_temperature` → `mqtt.outside_temperature`), with its name and unit; a sensor's state goes as a number, a timestamp as a time, anything else in Home Assistant's own words, in its language ("Open", "Otevřeno").
+
+- **When values go out.** Just before the device's next sync (2 minutes by default; **Lead** changes it), so the sync brings the newest. In sync mode Always on, or Only when asked, each value goes out as it changes.
+- **When the list goes out.** When you save the automation, and when Home Assistant starts. The device takes it at its next sync.
+- **Overrides.** Per entity id, a `key`, `label`, `unit`, `decimals`, `kind` or `ttl_s` of your own, and `place`: where the field shows, as a value or a visual, up to 4 places:
+
+  ```yaml
+  sensor.outside_temperature:
+    label: Outside
+    decimals: 1
+    place:
+      - preset: home
+        slot: s2
+        show: chart
+  sensor.co2:
+    place:
+      - preset: grid
+        cell: 3
+        show: gauge
+        min: 400
+        max: 2000
+  ```
+
+  A slot is named as the preset editor names it (`s2`), a split preset's cell by its number there. `show` is `value`, `chart`, `bar`, `ring` or `gauge`; a chart covers 24 hours unless `span_s` says otherwise, as values come about once a sync.
+
+On the MQTT page, **From Home Assistant** lists these fields and where they show; they change only in Home Assistant. A field of the page's own with the same key wins, and 32 fields fit in all. In the preset editor a slot Home Assistant fills is read-only. When something doesn't fit (a slot that doesn't exist, a gauge in a cell too small, a list too long) the card says so, and the rest still applies. A slot Home Assistant stops placing is emptied. To remove the fields, empty the automation's Entities and save it; then you can delete the automation.
+
 **When it fails.** A session that fails (no broker, a wrong login) doesn't fail the sync: it shows in Info ▸ MQTT, on the Sync page, and as a crossed-out MQTT mark in the status bar until a session works. The house's energy can come from MQTT too: on the Solar page choose MQTT as its source, then pick a number field from the MQTT page for each of its values (solar, grid, home, battery and its charge, today's counters) and say which way the grid's and the battery's signs go.
 
 <p><img src="images/panel/mqtt-failed.png" width="400" alt="The status bar in sync mode Always on with the Wi-Fi mark and the crossed-out MQTT mark after a failed session"></p>

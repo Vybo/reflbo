@@ -16,6 +16,9 @@ Firmware for the Waveshare [ESP32-S3-RLCD-4.2](https://docs.waveshare.com/ESP32-
 - **Flight radar.** Aircraft from adsb.fi around a point you choose, with the nearest one's route.
 - **Solar.** Your PV system's forecast for the day from Open-Meteo through the device's own model (no account), Forecast.Solar or Solcast, with a chart; the house's energy now from SolaX Cloud: solar output, the grid, the house, a home battery and today's totals.
 - **Your PC's sensors.** A small Windows tray app, [reflbo-stats](https://github.com/Vybo/reflbo-stats-win), reads HWiNFO Pro and streams the sensors you pick, a value a second; when a sync finds the PC on, the device can stay online and show a PC preset, and your dashboards come back when it sleeps.
+- **Home Assistant.** Through an MQTT broker, the device appears in HA by itself: its sensors, preset, buttons, settings and a message to show. HA's values show on the dashboard, and a blueprint chooses in HA which entities, and where:
+
+  [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FVybo%2Freflbo%2Fblob%2Fmain%2Fha%2Fblueprints%2Freflbo_fields.yaml)
 - **Charts, bars, rings and gauges.** Any number can show as a history chart (10 s to 24 h), a bar, a ring or a gauge, slot by slot.
 - **Only what you use.** Each step of the sync can be switched off, so services you don't use cost no requests.
 - **Battery first.** Wi-Fi only for a sync, once a day by default; light sleep between the minute updates; a battery gauge that can learn its cell.
@@ -85,6 +88,7 @@ The firmware wakes once a minute to redraw, about 60 ms each time, and turns Wi-
 - [Design spec](docs/specs/2026-09-25-firmware-design.md): the authoritative design, with every decision.
 - [Plans](docs/plans/): how each milestone was built.
 - [Power measurements](docs/power.md).
+- [The fields blueprint](ha/blueprints/reflbo_fields.yaml): Home Assistant's entities as the device's fields, and where they show.
 
 ## Build and flash
 

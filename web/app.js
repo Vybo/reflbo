@@ -345,14 +345,47 @@ async function syncPage() {
   const [s, st] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/status')]);
   const sync = s.sync || {}, quiet = sync.quiet || {};
   const steps = h('dl', { class: 'facts' });
+  /* Each step's row: the last sync's result, or the step's own run when newer (D49), and Run now but for Wi-Fi. */
   const showSteps = (status) => {
-    const last = status.sync.last;
+    const last = status.sync.last, alone = status.sync.alone || {}, refused = status.sync.alone_refused || {};
+    const busyNow = !!(status.sync.running || status.sync.alone_running);
     const detail = (k) => (last.details || {})[k] || (last.failed === k ? last.detail : '');
-    steps.replaceChildren(...SYNC_STEPS.flatMap(([k, name]) => [h('dt', { text: name }),
-      h('dd', { class: !last ? '' : last.steps[k] === 'ok' ? 'good' : last.steps[k] === 'failed' ? 'bad' : 'muted',
-                text: !last ? '—' : last.steps[k] && last.steps[k] !== 'ok' && detail(k) ? `${last.steps[k]}: ${detail(k)}`
-                  : last.steps[k] || '—' })]));
+    const row = (k) => {
+      const a = alone[k];
+      if (a && a.at && (!last || a.at > last.at)) {
+        const hm = new Date(a.at * 1000).toTimeString().slice(0, 5);
+        return { result: a.result, text: `${a.result}${a.detail ? `: ${a.detail}` : ''}, run alone at ${hm}` };
+      }
+      if (!last) return { result: '', text: '—' };
+      return { result: last.steps[k], text: last.steps[k] && last.steps[k] !== 'ok' && detail(k)
+        ? `${last.steps[k]}: ${detail(k)}` : last.steps[k] || '—' };
+    };
+    steps.replaceChildren(...SYNC_STEPS.flatMap(([k, name]) => {
+      const r = row(k);
+      return [h('dt', { text: name }),
+        h('dd', { class: r.result === 'ok' ? 'good' : r.result === 'failed' ? 'bad' : r.result ? 'muted' : '' }, r.text,
+          k === 'wifi' ? null : ' ', k === 'wifi' ? null : h('button', { class: 'btn small', type: 'button',
+            disabled: busyNow || !!refused[k], title: refused[k] || null, onclick: () => runAlone(k, name) }, 'Run now'))];
+    }));
   };
+  /* One step on its own (D49): it runs, then its row and the note say how it went; the rows are drawn again after,
+   * as busy() gives back the buttons it took, a greyed one included. */
+  const runAlone = (k, name) => busy(nowCard, nowNote, async () => {
+    await api('POST', '/api/sync', { step: k });
+    nowNote.className = 'muted';
+    nowNote.textContent = `${name}: running…`;
+    for (let i = 0; i < 40; i++) { /* a step takes some seconds, 45 s at most with the join (spec §9.3) */
+      await sleep(1500);
+      const now = await api('GET', '/api/status');
+      showStatus(now);
+      if (!now.sync.alone_running) {
+        const a = (now.sync.alone || {})[k] || {};
+        nowNote.className = a.result === 'ok' ? 'good' : a.result === 'failed' ? 'bad' : 'muted';
+        nowNote.textContent = `${name}: ${a.result || 'done'}${a.detail ? `: ${a.detail}` : ''}`;
+        return;
+      }
+    }
+  }).then(() => api('GET', '/api/status').then(showStatus, () => {}));
   const summary = h('div');
   const rtc = h('p', { class: 'muted small' });
   const showStatus = (status) => {

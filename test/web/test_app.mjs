@@ -519,6 +519,8 @@ test('a step with nothing to run has its button greyed, with the reason (D49)', 
   const solar = runButton(rowOf(main, 'Solar forecast'));
   assert.ok(solar.disabled);
   assert.equal(solar.attrs.title, 'no source');
+  assert.match(text(rowOf(main, 'Solar forecast')), /no source/, 'shown beside it: a phone has no hover');
+  assert.doesNotMatch(text(rowOf(main, 'Wi-Fi')), /joins for every step/, 'Wi-Fi has no button to explain');
   assert.ok(!runButton(rowOf(main, 'Radar')).disabled);
   await runButton(rowOf(main, 'Radar')).click(); /* the device refuses it: the buttons come back, Solar's still greyed */
   await settle();

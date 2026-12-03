@@ -365,7 +365,8 @@ async function syncPage() {
       return [h('dt', { text: name }),
         h('dd', { class: r.result === 'ok' ? 'good' : r.result === 'failed' ? 'bad' : r.result ? 'muted' : '' }, r.text,
           k === 'wifi' ? null : ' ', k === 'wifi' ? null : h('button', { class: 'btn small', type: 'button',
-            disabled: busyNow || !!refused[k], title: refused[k] || null, onclick: () => runAlone(k, name) }, 'Run now'))];
+            disabled: busyNow || !!refused[k], title: refused[k] || null, onclick: () => runAlone(k, name) }, 'Run now'),
+          k !== 'wifi' && refused[k] ? h('span', { class: 'muted small', text: ` ${refused[k]}` }) : null)];
     }));
   };
   /* One step on its own (D49): it runs, then its row and the note say how it went; the rows are drawn again after,

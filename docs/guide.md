@@ -407,7 +407,7 @@ A sync turns Wi-Fi on, sets the clock, fetches the forecast, the air quality, a 
 | Always on | Wi-Fi stays on: the weather every hour, the radar every 5 minutes, the flight radar, and the web page on your network. Meant for USB power |
 | Only when asked | From the menu, the web page or the console |
 
-**One step on its own.** On the Sync page each step's row, Wi-Fi aside, has **Run now**: it runs that step alone in a few seconds, say MQTT after you change the Home Assistant automation, or Weather after a new place. Its row then shows that run's result and time. A run alone isn't a sync: the last sync, its retries and the next one stay as they were. A step that is switched off, or has nothing to run (no solar source, PC stats or MQTT off), has its button greyed out, with the reason when you point at it. **Sync now** still runs every step. On the console: `sync now mqtt`.
+**One step on its own.** On the Sync page each step's row, Wi-Fi aside, has **Run now**: it runs that step alone in a few seconds, say MQTT after you change the Home Assistant automation, or Weather after a new place. Its row then shows that run's result and time. A run alone isn't a sync: the last sync, its retries and the next one stay as they were. A step that is switched off, or has nothing to run (no solar source, PC stats or MQTT off), has its button greyed out, with the reason beside it. **Sync now** still runs every step. On the console: `sync now mqtt`.
 
 Quiet hours stop syncs from starting at night; a sync due then runs as they end. In Always on, Wi-Fi goes off for them. BOOT double on the dashboard switches Always on on and back to the mode before.
 

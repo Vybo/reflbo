@@ -791,9 +791,3 @@ sync_step_t sync_step(void)
     return (sync_step_t)s_step;
 }
 
-const char *sync_step_name(sync_step_t step)
-{
-    static const char *const k_names[SYNC_STEP_COUNT] = { "wifi", "time", "weather", "air", "radar", "solar",
-                                                          "energy", "pc",     "mqtt" };
-    return (unsigned)step < SYNC_STEP_COUNT ? k_names[step] : "";
-}

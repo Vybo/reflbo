@@ -166,6 +166,17 @@ esp_err_t app_sync_now(void);    /* on demand: ESP_ERR_NOT_FOUND with no network
  * ESP_ERR_NOT_FOUND with no network saved, ESP_ERR_INVALID_STATE while a sync runs or with only the device's own
  * network. */
 esp_err_t app_sync_check(void);
+/* A step on demand (D49, spec §9.3), as a sync runs it but not a sync: Sync now's refusals, and ESP_ERR_INVALID_ARG
+ * with the reason in `*why` for Wi-Fi or a step with nothing to run (sync_alone_refusal()). */
+esp_err_t app_sync_alone(sync_step_t step, const char **why);
+void app_sync_alone_ctx(sync_alone_ctx_t *c); /* what each step needs to run alone, from the settings */
+typedef struct {
+    uint8_t result; /* sync_step_result_t */
+    char detail[SYNC_DETAIL_LEN];
+    uint32_t at; /* when it ended (UTC); 0: no run alone since boot */
+} app_sync_alone_t;
+const app_sync_alone_t *app_sync_alone_last(sync_step_t step); /* the step's last run alone, in RAM */
+int app_sync_alone_running(void);                              /* the step running alone, or -1 */
 void app_sync_now_toast(void);   /* the same, with the menu's toast: Sync now, and BOOT on the Radar layout (D30) */
 /* BOOT double on the dashboard (spec §5.6, D31): sync mode `always` on, or back to the mode before,
  * saved and scheduled, with a toast; refused with no network saved ("No Wi-Fi network saved") and on a

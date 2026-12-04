@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L /* setenv */
 
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include "sync_plan.h"
@@ -525,6 +526,41 @@ static void test_the_quiet_hours_span(void)
     TEST_ASSERT_EQUAL_UINT32(0, sync_quiet_span_s(&s));
 }
 
+/* D49: a step's name, as the page, the API and the console give it. */
+static void test_step_names_round_trip(void)
+{
+    for (int i = 0; i < SYNC_STEP_COUNT; i++) {
+        TEST_ASSERT_EQUAL_INT(i, sync_step_from_name(sync_step_name((sync_step_t)i)));
+    }
+    TEST_ASSERT_EQUAL_STRING("mqtt", sync_step_name(SYNC_STEP_MQTT));
+    TEST_ASSERT_EQUAL_INT(SYNC_STEP_COUNT, sync_step_from_name("MQTT"));
+    TEST_ASSERT_EQUAL_INT(SYNC_STEP_COUNT, sync_step_from_name(""));
+    TEST_ASSERT_EQUAL_INT(SYNC_STEP_COUNT, sync_step_from_name("wifi2"));
+    TEST_ASSERT_EQUAL_INT(SYNC_STEP_COUNT, sync_step_from_name(NULL));
+}
+
+/* D49 (spec §9.3): a step alone needs something to run; Wi-Fi joins for every step. */
+static void test_a_step_alone_needs_something_to_run(void)
+{
+    sync_alone_ctx_t c;
+    memset(&c, 0, sizeof(c));
+    TEST_ASSERT_EQUAL_STRING("Wi-Fi joins for every step", sync_alone_refusal(SYNC_STEP_WIFI, &c));
+    for (int i = SYNC_STEP_TIME; i < SYNC_STEP_COUNT; i++) {
+        TEST_ASSERT_NULL(sync_alone_refusal((sync_step_t)i, &c));
+    }
+    c.switched_off[SYNC_STEP_RADAR] = true;
+    TEST_ASSERT_EQUAL_STRING("switched off", sync_alone_refusal(SYNC_STEP_RADAR, &c));
+    c.no_source[SYNC_STEP_SOLAR] = c.no_source[SYNC_STEP_ENERGY] = true;
+    c.no_source[SYNC_STEP_PC] = c.no_source[SYNC_STEP_MQTT] = true;
+    TEST_ASSERT_EQUAL_STRING("no source", sync_alone_refusal(SYNC_STEP_SOLAR, &c));
+    TEST_ASSERT_EQUAL_STRING("no source", sync_alone_refusal(SYNC_STEP_ENERGY, &c));
+    TEST_ASSERT_EQUAL_STRING("PC stats off", sync_alone_refusal(SYNC_STEP_PC, &c));
+    TEST_ASSERT_EQUAL_STRING("MQTT off", sync_alone_refusal(SYNC_STEP_MQTT, &c));
+    c.switched_off[SYNC_STEP_SOLAR] = true; /* switched off wins: it says what to change first */
+    TEST_ASSERT_EQUAL_STRING("switched off", sync_alone_refusal(SYNC_STEP_SOLAR, &c));
+    TEST_ASSERT_EQUAL_STRING("no such step", sync_alone_refusal(SYNC_STEP_COUNT, &c));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -568,5 +604,7 @@ int main(void)
     RUN_TEST(test_a_time_in_the_spring_forward_gap_runs_after_it);
     RUN_TEST(test_a_time_in_the_repeated_hour_runs_once);
     RUN_TEST(test_interval_slots_on_the_fall_back_day);
+    RUN_TEST(test_step_names_round_trip);
+    RUN_TEST(test_a_step_alone_needs_something_to_run);
     return UNITY_END();
 }

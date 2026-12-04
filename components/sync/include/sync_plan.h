@@ -39,6 +39,20 @@ typedef enum {
 bool sync_report_failed(const uint8_t result[SYNC_STEP_COUNT]);
 /* The first step that failed, whichever it is, for Info ▸ Last sync; SYNC_STEP_COUNT for none. */
 int sync_first_failed(const uint8_t result[SYNC_STEP_COUNT]);
+/* "wifi", "time", "weather", "air", "radar", "solar", "energy", "pc", "mqtt"; "" past them. */
+const char *sync_step_name(sync_step_t step);
+/* The step a name gives, as the page, the API and the console write it; SYNC_STEP_COUNT for none (D49). */
+sync_step_t sync_step_from_name(const char *name);
+
+/* What a step needs to run alone (D49, spec §9.3), as the app's settings say. */
+typedef struct {
+    bool switched_off[SYNC_STEP_COUNT]; /* Sync ▸ Steps (D35); the time and MQTT have no switch */
+    bool no_source[SYNC_STEP_COUNT];    /* Solar or Energy without a source, PC stats off or without an address,
+                                           MQTT off or without a broker */
+} sync_alone_ctx_t;
+/* NULL when `step` may run alone now, else why not: Wi-Fi joins for every step, a step switched off, one with no
+ * source. */
+const char *sync_alone_refusal(sync_step_t step, const sync_alone_ctx_t *c);
 
 #define SYNC_TIMES_MAX 8
 #define SYNC_ALWAYS_REFRESH_MIN 60 /* weather and air quality in `always` mode */

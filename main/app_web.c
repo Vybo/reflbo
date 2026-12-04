@@ -187,6 +187,28 @@ static void get_status(uint8_t *out, size_t size, webui_reply_t *reply)
             cJSON_AddStringToObject(last, "detail", st->sync.last_detail[st->sync.last_failed_step]);
         }
     }
+    /* D49: each step's last run alone since boot, the one running, and the steps that can't run alone now */
+    static const char *const k_alone_results[] = { "skipped", "ok", "failed", "kept" };
+    cJSON *alone = cJSON_AddObjectToObject(sync, "alone");
+    cJSON *refused = cJSON_AddObjectToObject(sync, "alone_refused");
+    sync_alone_ctx_t ctx;
+    app_sync_alone_ctx(&ctx);
+    for (int i = 0; i < SYNC_STEP_COUNT; i++) {
+        const app_sync_alone_t *a = app_sync_alone_last((sync_step_t)i);
+        if (a->at != 0) {
+            cJSON *one = cJSON_AddObjectToObject(alone, sync_step_name((sync_step_t)i));
+            cJSON_AddStringToObject(one, "result", k_alone_results[a->result <= SYNC_STEP_KEPT ? a->result : 0]);
+            cJSON_AddStringToObject(one, "detail", a->detail);
+            cJSON_AddNumberToObject(one, "at", a->at);
+        }
+        const char *why = sync_alone_refusal((sync_step_t)i, &ctx);
+        if (why != NULL) {
+            cJSON_AddStringToObject(refused, sync_step_name((sync_step_t)i), why);
+        }
+    }
+    if (app_sync_alone_running() >= 0) {
+        cJSON_AddStringToObject(sync, "alone_running", sync_step_name((sync_step_t)app_sync_alone_running()));
+    }
     if (st->sync.due.at != 0) {
         cJSON_AddNumberToObject(sync, "next", (double)st->sync.due.at);
         cJSON_AddBoolToObject(sync, "next_retry", st->sync.due.retry);
@@ -429,6 +451,42 @@ static void set_time(const char *body, uint8_t *out, size_t size, webui_reply_t 
 
 /* POST /api/battery/learn (D21): {"start": true} arms learning from the next full discharge,
  * {"stop": true} ends it. */
+/* POST /api/sync's {"step": "<name>"} (D49), or NULL for Sync now: no body, or no step in it. */
+static const char *body_step(const char *body)
+{
+    static char step[16];
+    cJSON *in = body != NULL && body[0] != '\0' ? cJSON_Parse(body) : NULL;
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(in, "step");
+    bool has = cJSON_IsString(v);
+    snprintf(step, sizeof(step), "%s", has ? v->valuestring : "");
+    cJSON_Delete(in);
+    return has ? step : NULL;
+}
+
+/* D49 (spec §9.3): the step alone, or why not. */
+static void sync_alone(const char *name, uint8_t *out, size_t size, webui_reply_t *reply)
+{
+    sync_step_t step = sync_step_from_name(name);
+    if (step == SYNC_STEP_COUNT || step == SYNC_STEP_WIFI) {
+        reply_error(reply, out, size, 400, step == SYNC_STEP_WIFI ? "Wi-Fi joins for every step" : "no such step");
+        return;
+    }
+    const char *why = NULL;
+    esp_err_t e = app_sync_alone(step, &why);
+    if (e == ESP_OK) {
+        reply_text(reply, out, size,
+                   (size_t)snprintf((char *)out, size, "{\"started\":true,\"step\":\"%s\"}", sync_step_name(step)));
+        reply->status = 202; /* the page follows it in GET /api/status */
+        return;
+    }
+    reply_error(reply, out, size, 409,
+                e == ESP_ERR_INVALID_ARG     ? why
+                : e == ESP_ERR_NOT_FOUND     ? "no Wi-Fi network is saved"
+                : e == ESP_ERR_INVALID_STATE ? "not now: a sync runs, the battery is critical, or the device is on its "
+                                               "own network only"
+                                             : "it didn't start");
+}
+
 static void learn(const char *body, uint8_t *out, size_t size, webui_reply_t *reply)
 {
     cJSON *in = cJSON_Parse(body);
@@ -693,6 +751,8 @@ void app_web_api(const char *method, const char *path, const char *query, const 
         set_time(body, out, size, reply);
     } else if (strcmp(path, "/api/battery/learn") == 0 && strcmp(method, "POST") == 0) {
         learn(body, out, size, reply);
+    } else if (strcmp(path, "/api/sync") == 0 && strcmp(method, "POST") == 0 && body_step(body) != NULL) {
+        sync_alone(body_step(body), out, size, reply); /* D49: one step on its own */
     } else if (strcmp(path, "/api/sync") == 0 && strcmp(method, "POST") == 0) { /* spec §10.3, M5 */
         esp_err_t e = app_sync_now();
         if (e == ESP_OK) {

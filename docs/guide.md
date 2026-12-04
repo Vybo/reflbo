@@ -322,7 +322,7 @@ And the other way round, values from Home Assistant or any device that publishes
 
 [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FVybo%2Freflbo%2Fblob%2Fmain%2Fha%2Fblueprints%2Freflbo_fields.yaml)
 
-Then create an automation from it (Settings ▸ Automations & scenes ▸ Blueprints): pick the device's **Next sync** sensor, the **Entities** to show, and save. Each entity becomes `mqtt.<key>`, the key from its entity id (`sensor.outside_temperature` → `mqtt.outside_temperature`), with its name and unit; a sensor's state goes as a number, a timestamp as a time, anything else in Home Assistant's own words, in its language ("Open", "Otevřeno").
+Then create an automation from it (Settings ▸ Automations & scenes ▸ Blueprints): pick the device's **Next sync** sensor, the **Entities** to show, and save. Each entity becomes `mqtt.<key>`, the key from its entity id (`sensor.outside_temperature` → `mqtt.outside_temperature`), with its name (without its device's: "Temperature" rather than "Qingping Air Monitor Temperature") and unit; a sensor's state goes as a number, a timestamp as a time, anything else in Home Assistant's own words, in its language ("Open", "Otevřeno").
 
 - **When values go out.** Just before the device's next sync (2 minutes by default; **Lead** changes it), so the sync brings the newest. In sync mode Always on, or Only when asked, each value goes out as it changes.
 - **When the list goes out.** When you save the automation, and once Home Assistant has started and every chosen entity exists. The device takes it at its next sync.
@@ -406,6 +406,8 @@ A sync turns Wi-Fi on, sets the clock, fetches the forecast, the air quality, a 
 | Every interval | Every 15 minutes to 24 hours |
 | Always on | Wi-Fi stays on: the weather every hour, the radar every 5 minutes, the flight radar, and the web page on your network. Meant for USB power |
 | Only when asked | From the menu, the web page or the console |
+
+**One step on its own.** On the Sync page each step's row, Wi-Fi aside, has **Run now**: it runs that step alone in a few seconds, say MQTT after you change the Home Assistant automation, or Weather after a new place. Its row then shows that run's result and time. A run alone isn't a sync: the last sync, its retries and the next one stay as they were. A step that is switched off, or has nothing to run (no solar source, PC stats or MQTT off), has its button greyed out, with the reason beside it. **Sync now** still runs every step. On the console: `sync now mqtt`.
 
 Quiet hours stop syncs from starting at night; a sync due then runs as they end. In Always on, Wi-Fi goes off for them. BOOT double on the dashboard switches Always on on and back to the mode before.
 

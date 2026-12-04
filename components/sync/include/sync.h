@@ -30,6 +30,7 @@ typedef enum {
                           Wi-Fi is on already (D23: never joining) */
     SYNC_KIND_CHECK,   /* the Solar page's Check now (M6d): the Solar and Energy steps, joining first if need be */
     SYNC_KIND_PC,      /* the PC page's Test (M7): the PC step alone, joining first if need be */
+    SYNC_KIND_ALONE,   /* one step on demand (D49): `alone`'s, joining first if need be; not a sync */
 } sync_kind_t;
 
 /* The Solar step's request (spec §11.5); keys stay in it, never in a log. */
@@ -71,6 +72,7 @@ struct sync_report; /* sync_report_t, below */
 typedef struct {
     uint8_t kind;  /* sync_kind_t */
     uint8_t steps; /* settings_step_t bits: the data steps that run (D35); the time always does */
+    uint8_t alone; /* SYNC_KIND_ALONE: the step (sync_step_t), never Wi-Fi */
     uint32_t now;  /* the clock at the start (UTC) while it is valid, else 0 */
     int32_t lat_e4, lon_e4;
     char ntp[SETTINGS_NTP_MAX][SETTINGS_HOST_LEN];
@@ -79,7 +81,7 @@ typedef struct {
     bool refresh_energy;     /* SYNC_KIND_REFRESH: the house's reading (D36) */
     sync_solar_req_t solar;
     sync_energy_req_t energy;
-    sync_pc_req_t pc; /* M7: a full sync's only */
+    sync_pc_req_t pc; /* M7: a full sync's, the PC test's and the PC step alone's */
     /* M8: the MQTT session on the sync's task within budget_ms, with the report of the steps before it (D41), ESP_OK or why not in `detail`; NULL while MQTT is
      * off, which skips the step */
     esp_err_t (*mqtt)(const struct sync_report *so_far, int budget_ms, char *detail, size_t size);
@@ -117,8 +119,6 @@ esp_err_t sync_start(const sync_request_t *req, void (*done)(sync_report_t *repo
 bool sync_running(void);
 /* The step running now, for the progress the web UI shows; SYNC_STEP_COUNT when none runs. */
 sync_step_t sync_step(void);
-/* "wifi", "time", "weather", "air", "radar", "solar", "energy", "pc", "mqtt" */
-const char *sync_step_name(sync_step_t step);
 /* The Developer API's last data replies, for `energy raw` (D37): the inverter's, the battery's and the meter's
  * real-time data and the month's statistics; "" for none. Never the token's. Read them while no sync runs. */
 #define SYNC_ENERGY_RAW_COUNT 4

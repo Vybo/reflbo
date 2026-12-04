@@ -448,7 +448,21 @@ static void print_time(const char *label, time_t t)
 /* `sync now | status` (spec §15). */
 static int sync_body(int argc, char **argv)
 {
-    static const char *const k_usage = "sync now | sync status";
+    static const char *const k_usage = "sync now [<step>] | sync status";
+    if (argc == 3 && strcmp(argv[1], "now") == 0) { /* D49: one step on its own */
+        sync_step_t step = sync_step_from_name(argv[2]);
+        const char *why = step == SYNC_STEP_COUNT ? "no such step: time, weather, air, radar, solar, energy, pc or mqtt"
+                                                  : NULL;
+        esp_err_t err = why != NULL ? ESP_ERR_INVALID_ARG : app_sync_alone(step, &why);
+        printf("sync: %s%s\n", err == ESP_OK ? argv[2] : "",
+               err == ESP_OK                  ? " alone started; `sync status` follows it"
+               : err == ESP_ERR_INVALID_ARG   ? why
+               : err == ESP_ERR_NOT_FOUND     ? "no Wi-Fi network saved"
+               : err == ESP_ERR_INVALID_STATE ? "one runs already, the battery is critical, or the device is on its own "
+                                                "network only"
+                                              : esp_err_to_name(err));
+        return err == ESP_OK ? 0 : 1;
+    }
     if (argc == 2 && strcmp(argv[1], "now") == 0) {
         esp_err_t err = app_sync_now();
         printf("sync: %s\n", err == ESP_OK                  ? "started; `sync status` follows it"
@@ -471,7 +485,9 @@ static int sync_body(int argc, char **argv)
         printf("; quiet hours %02d:%02d-%02d:%02d %s; expected every %lu s\n", s->quiet_from / 60, s->quiet_from % 60,
                s->quiet_to / 60, s->quiet_to % 60, s->quiet ? "on" : "off", (unsigned long)app_sync_expected_s());
         const app_sync_state_t *st = &app_state()->sync;
-        if (app_sync_active()) {
+        if (app_sync_alone_running() >= 0) {
+            printf("running: %s alone\n", sync_step_name((sync_step_t)app_sync_alone_running()));
+        } else if (app_sync_active()) {
             printf("running: %s%s\n", app_sync_refreshing() ? "radar refresh, " : "",
                    sync_running() ? sync_step_name(sync_step()) : "applying its report");
         }
@@ -483,6 +499,18 @@ static int sync_body(int argc, char **argv)
                 printf("  %-8s %s%s%s\n", sync_step_name((sync_step_t)i),
                        k_results[st->last_result[i] <= SYNC_STEP_KEPT ? st->last_result[i] : 0],
                        st->last_detail[i][0] != '\0' ? ": " : "", st->last_detail[i]);
+            }
+        }
+        for (int i = 0; i < SYNC_STEP_COUNT; i++) { /* D49: the runs alone since boot */
+            const app_sync_alone_t *a = app_sync_alone_last((sync_step_t)i);
+            if (a->at != 0) {
+                static const char *const k_alone[] = { "skipped", "ok", "failed", "kept" };
+                struct tm tm;
+                time_t at = (time_t)a->at;
+                localtime_r(&at, &tm);
+                printf("  %-8s alone %s%s%s at %02d:%02d\n", sync_step_name((sync_step_t)i),
+                       k_alone[a->result <= SYNC_STEP_KEPT ? a->result : 0], a->detail[0] ? ": " : "", a->detail,
+                       tm.tm_hour, tm.tm_min);
             }
         }
         print_time(st->due.retry ? "next (a retry)" : "next", st->due.at);

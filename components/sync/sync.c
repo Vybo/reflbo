@@ -587,7 +587,8 @@ static void step_energy_mqtt(void)
         failed(SYNC_STEP_ENERGY, "MQTT off");
         return;
     }
-    if (s_req.kind == SYNC_KIND_SYNC && s_report.result[SYNC_STEP_MQTT] != SYNC_STEP_OK) {
+    bool after_mqtt = s_req.kind == SYNC_KIND_SYNC || (s_req.kind == SYNC_KIND_ALONE && s_req.alone == SYNC_STEP_MQTT);
+    if (after_mqtt && s_report.result[SYNC_STEP_MQTT] != SYNC_STEP_OK) {
         failed(SYNC_STEP_ENERGY, "no session");
         return;
     }
@@ -669,10 +670,34 @@ static void step_mqtt(void)
         return;
     }
     char detail[SYNC_DETAIL_LEN] = "";
-    if (s_req.mqtt(&s_report, budget, detail, sizeof(detail)) == ESP_OK) {
+    /* a step alone isn't a sync (D49): HA's sync sensors keep the last sync's status */
+    if (s_req.mqtt(s_req.kind == SYNC_KIND_SYNC ? &s_report : NULL, budget, detail, sizeof(detail)) == ESP_OK) {
         s_report.result[SYNC_STEP_MQTT] = SYNC_STEP_OK;
     } else {
         failed(SYNC_STEP_MQTT, detail[0] != '\0' ? detail : "failed");
+    }
+}
+
+/* One step on demand (D49), as a sync runs it: with the MQTT source, the house's reading follows the MQTT step's
+ * values; the Energy step alone reads them as a check does. */
+static void step_alone(void)
+{
+    switch (s_req.alone) {
+    case SYNC_STEP_TIME: step_time(); break;
+    case SYNC_STEP_WEATHER: step_weather(); break;
+    case SYNC_STEP_AIR: step_air(); break;
+    case SYNC_STEP_RADAR: step_radar(RADAR_STEP_MS); break;
+    case SYNC_STEP_SOLAR: step_solar(); break;
+    case SYNC_STEP_ENERGY: step_energy(); break;
+    case SYNC_STEP_PC: step_pc(); break;
+    case SYNC_STEP_MQTT:
+        step_mqtt();
+        if (s_req.energy.source == SETTINGS_ENERGY_MQTT && (s_req.steps & SETTINGS_STEP_ENERGY)) {
+            s_step = SYNC_STEP_ENERGY;
+            step_energy_mqtt();
+        }
+        break;
+    default: break;
     }
 }
 
@@ -718,6 +743,10 @@ static void sync_task(void *arg)
         step_solar();
         s_step = SYNC_STEP_ENERGY;
         step_energy();
+    } else if (err == ESP_OK && s_req.kind == SYNC_KIND_ALONE) { /* a step on demand (D49) */
+        s_report.result[SYNC_STEP_WIFI] = SYNC_STEP_OK;
+        s_step = s_req.alone;
+        step_alone();
     } else if (err == ESP_OK) {
         s_report.result[SYNC_STEP_WIFI] = SYNC_STEP_OK;
         s_step = SYNC_STEP_TIME; /* the steps are independent (spec §9.3): one failing skips nothing */
@@ -746,6 +775,9 @@ static void sync_task(void *arg)
         failed(SYNC_STEP_WIFI, why);
         if (s_req.kind == SYNC_KIND_PC) {
             failed(SYNC_STEP_PC, why); /* the PC page shows why its test brought nothing */
+        }
+        if (s_req.kind == SYNC_KIND_ALONE && s_req.alone < SYNC_STEP_COUNT) {
+            failed((sync_step_t)s_req.alone, why); /* the step's row says why it brought nothing (D49) */
         }
         if (s_req.kind == SYNC_KIND_CHECK) { /* the Solar page shows why its check brought nothing */
             if (s_req.solar.source != SOLAR_OFF) {
@@ -791,9 +823,3 @@ sync_step_t sync_step(void)
     return (sync_step_t)s_step;
 }
 
-const char *sync_step_name(sync_step_t step)
-{
-    static const char *const k_names[SYNC_STEP_COUNT] = { "wifi", "time", "weather", "air", "radar", "solar",
-                                                          "energy", "pc",     "mqtt" };
-    return (unsigned)step < SYNC_STEP_COUNT ? k_names[step] : "";
-}

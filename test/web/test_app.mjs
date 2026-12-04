@@ -474,6 +474,99 @@ test('a sync whose only failure is the house\'s energy is done, as the device co
   assert.match(text(main), /Synced; the house's energy failed, see above\./);
 });
 
+/* D49 (spec §9.3): each step but Wi-Fi runs on its own from its row; Sync now still runs them all. */
+const LAST = { at: 1790859600, ok: true, steps: { wifi: 'ok', time: 'ok', weather: 'ok', air: 'ok', radar: 'ok',
+               solar: 'skipped', energy: 'skipped', pc: 'skipped', mqtt: 'ok' } };
+const rowOf = (main, name) => {
+  const all = below(main), dt = all.find((e) => e.tag === 'dt' && text(e) === name);
+  assert.ok(dt, `no row "${name}"`);
+  return all[all.indexOf(dt) + below(dt).length]; /* the dd after it */
+};
+const runButton = (dd) => below(dd).find((e) => e.tag === 'button' && text(e) === 'Run now');
+const hm = (epoch) => new Date(epoch * 1000).toTimeString().slice(0, 5);
+
+test('each step but Wi-Fi has Run now, which runs it alone (D49)', async () => {
+  const posts = [];
+  let started = false;
+  const after = LAST.at + 3600;
+  const { ctx, main } = await load({
+    'GET /api/settings': () => reply(200, SYNC_SETTINGS),
+    'GET /api/status': () => reply(200, syncStatus({ mode: 'times', running: false, last: LAST,
+      alone: started ? { mqtt: { result: 'ok', detail: '', at: after } } : {}, alone_refused: { wifi: 'Wi-Fi joins for every step' } })),
+    'POST /api/sync': (init) => { posts.push(init.body ? JSON.parse(init.body) : null); started = true;
+                                  return reply(202, { started: true, step: 'mqtt' }); },
+  });
+  ctx.setTimeout = (fn) => { fn(); return 0; };
+  await ctx.syncPage();
+  assert.equal(runButton(rowOf(main, 'Wi-Fi')), undefined, 'Wi-Fi joins for every step');
+  for (const name of ['Time', 'Weather', 'Air quality', 'Radar', 'Solar forecast', 'House energy', 'PC', 'MQTT']) {
+    assert.ok(runButton(rowOf(main, name)), `Run now for ${name}`);
+  }
+  await runButton(rowOf(main, 'MQTT')).click();
+  await settle();
+  assert.deepEqual(posts, [{ step: 'mqtt' }]);
+  assert.match(text(rowOf(main, 'MQTT')), new RegExp(`^ok, run alone at ${hm(after)}`));
+  assert.match(text(main), /MQTT: ok/);
+});
+
+test('a step with nothing to run has its button greyed, with the reason (D49)', async () => {
+  const { ctx, main } = await load({
+    'GET /api/settings': () => reply(200, SYNC_SETTINGS),
+    'GET /api/status': () => reply(200, syncStatus({ mode: 'times', running: false, last: LAST,
+      alone: {}, alone_refused: { wifi: 'Wi-Fi joins for every step', solar: 'no source' } })),
+  });
+  await ctx.syncPage();
+  const solar = runButton(rowOf(main, 'Solar forecast'));
+  assert.ok(solar.disabled);
+  assert.equal(solar.attrs.title, 'no source');
+  assert.match(text(rowOf(main, 'Solar forecast')), /no source/, 'shown beside it: a phone has no hover');
+  assert.doesNotMatch(text(rowOf(main, 'Wi-Fi')), /joins for every step/, 'Wi-Fi has no button to explain');
+  assert.ok(!runButton(rowOf(main, 'Radar')).disabled);
+  await runButton(rowOf(main, 'Radar')).click(); /* the device refuses it: the buttons come back, Solar's still greyed */
+  await settle();
+  assert.ok(runButton(rowOf(main, 'Solar forecast')).disabled, 'still greyed after another run');
+});
+
+test('an older device without the rules leaves every button usable, and shows its refusal (D49)', async () => {
+  const { ctx, main } = await load({
+    'GET /api/settings': () => reply(200, SYNC_SETTINGS),
+    'GET /api/status': () => reply(200, syncStatus({ mode: 'times', running: false, last: LAST })),
+    'POST /api/sync': () => reply(409, { error: 'switched off' }),
+  });
+  await ctx.syncPage();
+  const radar = runButton(rowOf(main, 'Radar'));
+  assert.ok(!radar.disabled);
+  await radar.click();
+  await settle();
+  assert.match(text(main), /Switched off\./, 'the device\'s reason');
+});
+
+test('a run alone older than the last sync shows the sync\'s result (D49)', async () => {
+  const { ctx, main } = await load({
+    'GET /api/settings': () => reply(200, SYNC_SETTINGS),
+    'GET /api/status': () => reply(200, syncStatus({ mode: 'times', running: false,
+      last: { ...LAST, steps: { ...LAST.steps, time: 'failed' }, details: { time: 'no answer' } },
+      alone: { time: { result: 'ok', detail: '', at: LAST.at - 60 } }, alone_refused: {} })),
+  });
+  await ctx.syncPage();
+  assert.match(text(rowOf(main, 'Time')), /^failed: no answer/);
+});
+
+test('Sync now still runs every step (D49)', async () => {
+  const bodies = [];
+  const { ctx, main } = await load({
+    'GET /api/settings': () => reply(200, SYNC_SETTINGS),
+    'GET /api/status': () => reply(200, syncStatus({ mode: 'times', running: false, last: LAST, alone: {}, alone_refused: {} })),
+    'POST /api/sync': (init) => { bodies.push(init.body); return reply(202, { started: true }); },
+  });
+  ctx.setTimeout = (fn) => { fn(); return 0; };
+  await ctx.syncPage();
+  await buttonNamed(main, 'Sync now').click();
+  await settle();
+  assert.equal(bodies.length, 1);
+  assert.ok(!bodies[0] || !('step' in JSON.parse(bodies[0])), 'no step: all of them');
+});
+
 test('the place search fills in the name and the coordinates', async () => {
   const { ctx, calls, main } = await load({
     'GET /api/settings': () => reply(200, { schema: 1, location: { name: 'Brno', lat: 49.1951, lon: 16.6068 }, time: {} }),

@@ -32,6 +32,8 @@ static time_t s_radar_next;     /* sync mode `always`: the next radar refresh; 0
 static time_t s_energy_next;    /* and the next reading of the house's energy (M6d) */
 static bool s_refresh;          /* what runs is such a refresh, or a check (M6d), not a sync */
 static bool s_manual_waiting;   /* a sync asked for during such a refresh: it starts when that ends */
+static app_sync_alone_t s_alone[SYNC_STEP_COUNT]; /* each step's last run alone (D49), since boot */
+static int s_alone_step = -1;                     /* the step running alone, or -1 */
 
 static bool always_wanted(time_t now);
 static bool wifi_off(void);
@@ -249,20 +251,9 @@ static void apply_refresh(sync_report_t *r)
     app_ui_render();
 }
 
-/* The report, on the app task. The EV_CALL around it sees the clock move and calls app_clock_moved(). */
-static void apply(void *arg)
+/* The Time step's true time onto the clock and the RTC (its trim measured there), and MQTT's energy values with it. */
+static void apply_time(sync_report_t *r)
 {
-    sync_report_t *r = arg;
-    if (r->kind != SYNC_KIND_SYNC) {
-        if (r->kind == SYNC_KIND_PC) {
-            app_pc_tested(r); /* M7: a session may start, which keeps Wi-Fi */
-        }
-        if (r->kind == SYNC_KIND_CHECK || r->kind == SYNC_KIND_PC) {
-            release_wifi(); /* as a sync does: config mode or `always` keep it */
-        }
-        apply_refresh(r);
-        return;
-    }
     int64_t moved_ms = 0;
     if (r->result[SYNC_STEP_TIME] == SYNC_STEP_OK) {
         esp_err_t err = timekeeping_apply_true_time(r->ntp_utc_us, r->ntp_mono_us, &moved_ms);
@@ -275,7 +266,11 @@ static void apply(void *arg)
     if (r->energy_local && moved_ms != 0) { /* D40: after a lost clock (D9) its values came dated in 2000 */
         energy_mqtt_shift(&r->energy, (moved_ms + (moved_ms >= 0 ? 500 : -500)) / 1000);
     }
-    time_t now = time(NULL);
+}
+
+/* The Weather and Air steps' data into the datastore, saved so they survive a power-off (spec §6). */
+static void apply_forecast(const sync_report_t *r, time_t now)
+{
     if (r->result[SYNC_STEP_WEATHER] == SYNC_STEP_OK) {
         ds_weather_t w = r->weather;
         w.fetched = (uint32_t)now;
@@ -289,6 +284,56 @@ static void apply(void *arg)
     if (r->result[SYNC_STEP_WEATHER] == SYNC_STEP_OK || r->result[SYNC_STEP_AIR] == SYNC_STEP_OK) {
         app_ui_save_forecast(); /* spec §6: it survives a power-off, shown as stale */
     }
+}
+
+/* A step alone (D49): its data as a sync would apply them, its result kept for the Sync page, then Wi-Fi as after a
+ * sync; the syncs' history, retries and schedule stay as they were. */
+static void apply_alone(sync_report_t *r)
+{
+    int step = s_alone_step;
+    apply_time(r);
+    apply_forecast(r, time(NULL));
+    if (step == SYNC_STEP_PC) {
+        app_pc_tested(r); /* as the PC page's Test: a session may start, which keeps Wi-Fi */
+    }
+    if (step > SYNC_STEP_WIFI && step < SYNC_STEP_COUNT) {
+        int why = r->result[SYNC_STEP_WIFI] != SYNC_STEP_OK ? SYNC_STEP_WIFI : step; /* not joined: why not */
+        s_alone[step] = (app_sync_alone_t){ .result = r->result[step], .at = (uint32_t)time(NULL) };
+        snprintf(s_alone[step].detail, sizeof(s_alone[step].detail), "%s", r->detail[why]);
+        ESP_LOGI(TAG, "%s alone: %s%s%s", sync_step_name((sync_step_t)step),
+                 r->result[step] == SYNC_STEP_OK     ? "ok"
+                 : r->result[step] == SYNC_STEP_KEPT ? "kept"
+                 : r->result[step] == SYNC_STEP_FAILED ? "failed"
+                                                       : "skipped",
+                 s_alone[step].detail[0] ? ": " : "", s_alone[step].detail);
+    }
+    s_alone_step = -1;
+    release_wifi(); /* as a sync does: config mode or `always` keep it */
+    apply_refresh(r);
+}
+
+/* The report, on the app task. The EV_CALL around it sees the clock move and calls app_clock_moved(). */
+static void apply(void *arg)
+{
+    sync_report_t *r = arg;
+    if (r->kind == SYNC_KIND_ALONE) {
+        apply_alone(r);
+        return;
+    }
+    if (r->kind != SYNC_KIND_SYNC) {
+
+        if (r->kind == SYNC_KIND_PC) {
+            app_pc_tested(r); /* M7: a session may start, which keeps Wi-Fi */
+        }
+        if (r->kind == SYNC_KIND_CHECK || r->kind == SYNC_KIND_PC) {
+            release_wifi(); /* as a sync does: config mode or `always` keep it */
+        }
+        apply_refresh(r);
+        return;
+    }
+    apply_time(r);
+    time_t now = time(NULL);
+    apply_forecast(r, now);
     apply_radar(r);
     apply_solar(r);
     app_pc_feed(false); /* M7: the charts of the fields a sync brings */
@@ -328,6 +373,27 @@ static void done(sync_report_t *report) /* on the sync task */
     }
 }
 
+/* What every step of a sync needs, from the settings; with `mqtt`, the MQTT session too (M8: a sync's last step). */
+static void fill_request(sync_request_t *req, sync_kind_t kind, bool mqtt)
+{
+    const settings_t *set = app_settings();
+    *req = (sync_request_t){ .kind = (uint8_t)kind, .steps = set->sync_steps, .lat_e4 = set->lat_e4,
+                             .lon_e4 = set->lon_e4, .now = timekeeping_valid() ? (uint32_t)time(NULL) : 0 };
+    memcpy(req->ntp, set->ntp, sizeof(req->ntp));
+    app_radar_request(&req->radar);
+    app_solar_request(&req->solar, &req->energy);
+    req->pc = (sync_pc_req_t){ .enabled = set->pc_enabled, .port = set->pc_port }; /* M7: the PC step */
+    snprintf(req->pc.host, sizeof(req->pc.host), "%s", set->pc_host);
+    app_secret_get(SETTINGS_SECRET_PC_TOKEN, req->pc.token, sizeof(req->pc.token));
+    if (app_mqtt_on()) {
+        if (mqtt) {
+            app_mqtt_prepare();
+            req->mqtt = app_mqtt_sync_step;
+        }
+        req->energy_mqtt = set->energy_source == SETTINGS_ENERGY_MQTT ? app_mqtt_energy : NULL; /* D40 */
+    }
+}
+
 static esp_err_t start(bool manual, sync_due_t due)
 {
     if (s_active) {
@@ -336,21 +402,8 @@ static esp_err_t start(bool manual, sync_due_t due)
     if (app_net_init() != ESP_OK) { /* it brings NVS up first: a routine wake has none (gotcha 11) */
         return ESP_FAIL;
     }
-    const settings_t *set = app_settings();
     EXT_RAM_BSS_ATTR static sync_request_t req; /* the radar's and the solar parts are large for the stack */
-    req = (sync_request_t){ .kind = SYNC_KIND_SYNC, .steps = set->sync_steps, .lat_e4 = set->lat_e4,
-                            .lon_e4 = set->lon_e4, .now = timekeeping_valid() ? (uint32_t)time(NULL) : 0 };
-    memcpy(req.ntp, set->ntp, sizeof(req.ntp));
-    app_radar_request(&req.radar);
-    app_solar_request(&req.solar, &req.energy);
-    req.pc = (sync_pc_req_t){ .enabled = set->pc_enabled, .port = set->pc_port }; /* M7: the PC step */
-    snprintf(req.pc.host, sizeof(req.pc.host), "%s", set->pc_host);
-    app_secret_get(SETTINGS_SECRET_PC_TOKEN, req.pc.token, sizeof(req.pc.token));
-    if (app_mqtt_on()) { /* M8 (spec §9.3): the last step */
-        app_mqtt_prepare();
-        req.mqtt = app_mqtt_sync_step;
-        req.energy_mqtt = set->energy_source == SETTINGS_ENERGY_MQTT ? app_mqtt_energy : NULL; /* D40 */
-    }
+    fill_request(&req, SYNC_KIND_SYNC, true);
     esp_err_t err = sync_start(&req, done);
     if (err == ESP_OK) {
         s_active = true;
@@ -496,6 +549,73 @@ esp_err_t app_sync_check(void)
         ESP_LOGI(TAG, "solar check starts");
     }
     return err;
+}
+
+void app_sync_alone_ctx(sync_alone_ctx_t *c)
+{
+    static const struct {
+        uint8_t step, bit;
+    } k_switches[] = { { SYNC_STEP_WEATHER, SETTINGS_STEP_WEATHER }, { SYNC_STEP_AIR, SETTINGS_STEP_AIR },
+                       { SYNC_STEP_RADAR, SETTINGS_STEP_RADAR },     { SYNC_STEP_SOLAR, SETTINGS_STEP_SOLAR },
+                       { SYNC_STEP_ENERGY, SETTINGS_STEP_ENERGY },   { SYNC_STEP_PC, SETTINGS_STEP_PC } };
+    const settings_t *set = app_settings();
+    memset(c, 0, sizeof(*c));
+    for (size_t i = 0; i < sizeof(k_switches) / sizeof(k_switches[0]); i++) {
+        c->switched_off[k_switches[i].step] = !(set->sync_steps & k_switches[i].bit);
+    }
+    c->no_source[SYNC_STEP_SOLAR] = set->solar_source == SETTINGS_SOLAR_OFF;
+    c->no_source[SYNC_STEP_ENERGY] = set->energy_source == SETTINGS_ENERGY_OFF;
+    c->no_source[SYNC_STEP_PC] = !set->pc_enabled || set->pc_host[0] == '\0';
+    c->no_source[SYNC_STEP_MQTT] = !app_mqtt_on();
+}
+
+esp_err_t app_sync_alone(sync_step_t step, const char **why)
+{
+    sync_alone_ctx_t c;
+    app_sync_alone_ctx(&c);
+    *why = sync_alone_refusal(step, &c);
+    if (*why != NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (app_state()->critical || s_active) {
+        return ESP_ERR_INVALID_STATE; /* a sync, a refresh or another run goes: they bring the same */
+    }
+    if (!networks_saved()) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (app_config_active()) {
+        netmgr_status_t ns;
+        netmgr_status(&ns);
+        if (ns.state != NETMGR_STATION) {
+            return ESP_ERR_INVALID_STATE; /* only the device's own network: nothing to reach */
+        }
+    }
+    if (app_net_init() != ESP_OK) { /* it brings NVS up first: a routine wake has none (gotcha 11) */
+        return ESP_FAIL;
+    }
+    EXT_RAM_BSS_ATTR static sync_request_t req;
+    fill_request(&req, SYNC_KIND_ALONE, step == SYNC_STEP_MQTT);
+    req.alone = (uint8_t)step;
+    esp_err_t err = sync_start(&req, done);
+    if (err == ESP_OK) {
+        s_active = true;
+        s_refresh = true; /* not a sync: no mark in the status bar, no history */
+        s_manual = false;
+        s_alone_step = step;
+        ESP_LOGI(TAG, "%s alone starts", sync_step_name(step));
+    }
+    return err;
+}
+
+const app_sync_alone_t *app_sync_alone_last(sync_step_t step)
+{
+    static const app_sync_alone_t k_none = { 0 };
+    return (unsigned)step < SYNC_STEP_COUNT ? &s_alone[step] : &k_none;
+}
+
+int app_sync_alone_running(void)
+{
+    return s_alone_step;
 }
 
 bool app_sync_wifi_pending(void)

@@ -2,6 +2,8 @@
 
 #include "sync_plan.h"
 
+#include <string.h>
+
 #include "scheduler.h"
 
 #define DAY_MIN 1440
@@ -245,4 +247,38 @@ int sync_first_failed(const uint8_t result[SYNC_STEP_COUNT])
         }
     }
     return SYNC_STEP_COUNT;
+}
+
+const char *sync_step_name(sync_step_t step)
+{
+    static const char *const k_names[SYNC_STEP_COUNT] = { "wifi", "time", "weather", "air", "radar", "solar",
+                                                          "energy", "pc",     "mqtt" };
+    return (unsigned)step < SYNC_STEP_COUNT ? k_names[step] : "";
+}
+
+sync_step_t sync_step_from_name(const char *name)
+{
+    for (int i = 0; name != NULL && i < SYNC_STEP_COUNT; i++) {
+        if (strcmp(name, sync_step_name((sync_step_t)i)) == 0) {
+            return (sync_step_t)i;
+        }
+    }
+    return SYNC_STEP_COUNT;
+}
+
+const char *sync_alone_refusal(sync_step_t step, const sync_alone_ctx_t *c)
+{
+    if ((unsigned)step >= SYNC_STEP_COUNT) {
+        return "no such step";
+    }
+    if (step == SYNC_STEP_WIFI) {
+        return "Wi-Fi joins for every step";
+    }
+    if (c->switched_off[step]) {
+        return "switched off";
+    }
+    if (!c->no_source[step]) {
+        return NULL;
+    }
+    return step == SYNC_STEP_PC ? "PC stats off" : step == SYNC_STEP_MQTT ? "MQTT off" : "no source";
 }

@@ -164,7 +164,12 @@ actions:
                         else 'number' if is_number(states(e)) or state_attr(e, 'unit_of_measurement') is not none
                                          or state_attr(e, 'state_class') is not none
                         else 'text' %}
-          {% set label = (o.label if o.label is defined else state_attr(e, 'friendly_name') or k.key) | string %}
+          {# HA names an entity "<device> <entity>": the label is the entity's own part, as 23 bytes are few #}
+          {% set fname = (state_attr(e, 'friendly_name') or k.key) | string %}
+          {% set dev = device_id(e) %}
+          {% set dname = (device_attr(dev, 'name_by_user') or device_attr(dev, 'name')) if dev else none %}
+          {% set own = fname[(dname | length) + 1:] if dname and fname.startswith(dname ~ ' ') else fname %}
+          {% set label = (o.label if o.label is defined else own) | string %}
           {% set f = dict(key=k.key, topic='reflbo/' ~ board ~ '/ha/' ~ k.key, kind=kind, label=cut(label, 23)) %}
           {% set unit = o.unit if o.unit is defined else state_attr(e, 'unit_of_measurement') %}
           {% set f = dict(f, unit=cut(unit | string, 7)) if unit is not none and unit != '' else f %}

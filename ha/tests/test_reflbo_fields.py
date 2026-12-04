@@ -239,3 +239,24 @@ async def test_an_override_that_is_not_a_number_is_left_out(hass: HomeAssistant,
     assert field["label"] == "Out"
     assert "precision" not in field and "ttl_s" not in field
     assert values(published) == {"outside_temperature": "12.5"}
+
+
+async def test_a_label_leaves_out_its_device_name(hass: HomeAssistant, published: list[dict]) -> None:
+    """HA names an entity "<device> <entity>", and 23 bytes cut "Qingping Air Monitor Temperature" to "Qingping Air
+    Monitor Te": the label is the entity's own part. One named as its device keeps the whole name."""
+    hass.states.async_set(NEXT_SYNC, "unknown", {"device_class": "timestamp"})
+    entry = MockConfigEntry(domain="qingping")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id,
+                                                    identifiers={("qingping", "aa")}, name="Qingping Air Monitor")
+    reg = er.async_get(hass)
+    for object_id, name in (("qingping_temperature", "Qingping Air Monitor Temperature"),
+                            ("qingping_air_monitor", "Qingping Air Monitor")):
+        reg.async_get_or_create("sensor", "qingping", object_id, suggested_object_id=object_id, device_id=device.id,
+                                config_entry=entry)
+        hass.states.async_set(f"sensor.{object_id}", "1", {"friendly_name": name})
+    hass.states.async_set("sensor.loose", "1", {"friendly_name": "Qingping Air Monitor Outside"})  # no device
+    await automation(hass, ["sensor.qingping_temperature", "sensor.qingping_air_monitor", "sensor.loose"])
+    await reload(hass)
+    labels = [f["label"] for f in the_list(published)["fields"]]
+    assert labels == ["Temperature", "Qingping Air Monitor", "Qingping Air Monitor Ou"]

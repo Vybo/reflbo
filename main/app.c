@@ -154,6 +154,13 @@ static void on_button(board_button_t button, gesture_t gesture)
     xQueueSend(s_queue, &ev, pdMS_TO_TICKS(100));
 }
 
+static TaskHandle_t s_app_task;
+
+bool app_on_app_task(void)
+{
+    return s_app_task != NULL && xTaskGetCurrentTaskHandle() == s_app_task;
+}
+
 esp_err_t app_execute(void (*fn)(void *arg), void *arg)
 {
     SemaphoreHandle_t done = xSemaphoreCreateBinary();
@@ -214,6 +221,7 @@ void app_factory_reset(void)
 {
     app_menu_close();
     app_ui_toast(lang_str(lang_get(app_settings()->language), LS_T_RESETTING));
+    app_history_erasing(); /* D50: the restart's save would write into the empty partition */
     esp_err_t err = storage_erase();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "erasing storage: %s", esp_err_to_name(err));
@@ -274,6 +282,9 @@ static void on_tick(bool force, bool rtc_edge)
     }
     if (app_ui_night() && now >= app_state()->night_until) { /* spec §9.1: the dashboard is back */
         app_ui_end_night();
+        if (power_idle_strategy() == POWER_IDLE_LIGHT) {
+            app_pc_presets_changed(); /* D50: the charts' history back, though this wake is a routine one */
+        }
         err = display_wake();
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "panel wake: %s", esp_err_to_name(err));
@@ -518,6 +529,7 @@ static void enter_deep_sleep(time_t wake)
  * and even while tethered, until the end time or a button. */
 static void enter_night_sleep(void)
 {
+    app_history_save(); /* D50: PSRAM is off in deep sleep */
     time_t until = app_state()->night_until;
     esp_err_t err = display_sleep();
     if (err != ESP_OK) {
@@ -542,6 +554,7 @@ static void enter_night_sleep(void)
 /* Spec §8: the critical screen stays up, and only KEY wakes the chip to check the battery again. */
 static void enter_critical_sleep(void)
 {
+    app_history_save(); /* D50 */
     app_ui_render();
     if (!prepare_deep_sleep()) {
         handle_wake(power_sleep_light(time(NULL) + CRITICAL_RECHECK_S));
@@ -592,6 +605,7 @@ static void come_alive(void)
         ESP_LOGE(TAG, "NVS unavailable (%s); settings use their defaults", esp_err_to_name(err));
     }
     app_pc_presets_changed(); /* M7: the charts' history, in PSRAM, now that the board stays awake */
+    app_history_init();       /* D50: and in flash, saved before a restart */
     err = diag_start();
     if (err == ESP_OK) {
         app_register_commands();
@@ -769,6 +783,7 @@ static void app_task(void *arg)
             app_ui_toast_expire();
             app_radar_loop_tick();
             app_pc_tick(); /* M7: a session's silence */
+            app_history_service(); /* D50: restores after the screen is drawn; the hourly save */
             bool busy = pending || app_menu_is_open() || app_ui_toast_active();
             if (!busy && app_ui_night() && mono >= s_peek_until_ms) {
                 enter_night_sleep(); /* returns only if it had to sleep light instead */
@@ -834,7 +849,7 @@ esp_err_t app_start(void)
     cJSON_InitHooks(&(cJSON_Hooks){ .malloc_fn = json_malloc, .free_fn = heap_caps_free });
     s_queue = xQueueCreate(QUEUE_DEPTH, sizeof(app_event_t));
     ESP_RETURN_ON_FALSE(s_queue != NULL, ESP_ERR_NO_MEM, TAG, "queue");
-    BaseType_t ok = xTaskCreatePinnedToCore(app_task, "app", APP_STACK, NULL, APP_PRIORITY, NULL, APP_CORE);
+    BaseType_t ok = xTaskCreatePinnedToCore(app_task, "app", APP_STACK, NULL, APP_PRIORITY, &s_app_task, APP_CORE);
     ESP_RETURN_ON_FALSE(ok == pdPASS, ESP_ERR_NO_MEM, TAG, "task");
     return ESP_OK;
 }

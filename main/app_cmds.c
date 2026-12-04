@@ -519,6 +519,25 @@ static int sync_body(int argc, char **argv)
     return usage(k_usage);
 }
 
+/* `history status | save` (D50, spec §5.3, §15): the charts' history and its files. */
+static int history_body(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "save") == 0) {
+        printf("history: %d series saved\n", app_history_save());
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "status") == 0) {
+        app_history_status();
+        return 0;
+    }
+    return usage("history status | history save");
+}
+
+static int cmd_history(int argc, char **argv)
+{
+    return diag_on_owner(history_body, argc, argv);
+}
+
 static int cmd_sync(int argc, char **argv)
 {
     return diag_on_owner(sync_body, argc, argv);
@@ -751,6 +770,7 @@ void app_register_commands(void)
                                          "add <HH:MM> night <HH:MM> [days]", .func = &cmd_schedule },
         { .command = "wifi", .help = "wifi status | scan", .func = &cmd_wifi },
         { .command = "sync", .help = "sync now | status (spec §9.3)", .func = &cmd_sync },
+        { .command = "history", .help = "history status | save: the charts' history in flash (D50)", .func = &cmd_history },
         { .command = "radar", .help = "radar status | loop (spec §11.2, §11.3)", .func = &cmd_radar },
         { .command = "solar", .help = "solar status | demo on | demo off (spec §11.5, §11.6)", .func = &cmd_solar },
         { .command = "energy", .help = "energy raw: SolaX's last replies (D37)", .func = &cmd_energy },

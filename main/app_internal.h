@@ -166,6 +166,14 @@ esp_err_t app_sync_now(void);    /* on demand: ESP_ERR_NOT_FOUND with no network
  * ESP_ERR_NOT_FOUND with no network saved, ESP_ERR_INVALID_STATE while a sync runs or with only the device's own
  * network. */
 esp_err_t app_sync_check(void);
+/* The charts' history in flash (main/app_history.c, D50, spec §5.3). */
+void app_history_init(void);            /* once the board stays awake: the restart's save */
+void app_history_service(void);         /* the app loop: restores once the clock is valid, the hourly save */
+int app_history_save(void);             /* every changed, restored series now; how many */
+void app_history_forget(const char *name); /* no chart shows the field: its files go */
+void app_history_erasing(void);         /* a factory reset: nothing more is written */
+void app_history_status(void);          /* `history status` */
+bool app_on_app_task(void);
 /* A step on demand (D49, spec §9.3), as a sync runs it but not a sync: Sync now's refusals, and ESP_ERR_INVALID_ARG
  * with the reason in `*why` for Wi-Fi or a step with nothing to run (sync_alone_refusal()). */
 esp_err_t app_sync_alone(sync_step_t step, const char **why);

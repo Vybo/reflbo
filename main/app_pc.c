@@ -79,6 +79,16 @@ void app_pc_presets_changed(void)
     for (int i = 0; i < n; i++) {
         list[i] = names[i];
     }
+    for (int i = 0; i < UI_HIST_SERIES; i++) { /* D50: a field no chart shows any more has its files deleted */
+        const ui_series_t *s = s_hist.series[i];
+        bool still = false;
+        for (int k = 0; s != NULL && s->name[0] && k < n; k++) {
+            still |= strcmp(s->name, list[k]) == 0;
+        }
+        if (s != NULL && s->name[0] && !still && !(s_demo && strncmp(s->name, "pc.", 3) == 0)) {
+            app_history_forget(s->name);
+        }
+    }
     ESP_LOGI(TAG, "history: %d series", ui_history_track(&s_hist, list, n));
 }
 

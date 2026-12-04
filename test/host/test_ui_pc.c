@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L /* setenv() in fixture_zone() */
 
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -8,6 +9,7 @@
 #include "ui_fields.h"
 #include "ui_pc.h"
 #include "ui_preset.h"
+#include "ui_history.h"
 #include "unity.h"
 
 /* The PC's readings as fields (spec §5.1, §12a, D44): `pc.<id>` resolved from the session's last message, named in
@@ -229,6 +231,32 @@ static void test_presets_json_refuses_a_bad_pc_reading(void)
     TEST_ASSERT_EQUAL_STRING("preset \"p5\": the presets name more than 32 PC readings", s_err);
 }
 
+static ui_series_t *demo_take(void)
+{
+    return calloc(1, sizeof(ui_series_t));
+}
+
+static void demo_give(ui_series_t *s)
+{
+    free(s);
+}
+
+/* D50 review: the demo's points never go into a series restored from its file, which the next save would keep. */
+static void test_the_demo_leaves_a_restored_series_alone(void)
+{
+    ui_history_t h;
+    ui_history_init_lazy(&h, demo_take, demo_give);
+    const char *names[] = { "pc.cpu_load", "pc.gpu_load" };
+    ui_history_track(&h, names, 2);
+    ui_history_find(&h, "pc.cpu_load")->file = UI_HIST_FILE_DONE; /* the owner's own, from flash */
+    ui_pc_demo_history(&h, 600000);
+    TEST_ASSERT_EQUAL_UINT16(0, ui_history_find(&h, "pc.cpu_load")->count);
+    TEST_ASSERT_FALSE(ui_history_find(&h, "pc.cpu_load")->unsaved);
+    TEST_ASSERT_TRUE(ui_history_find(&h, "pc.gpu_load")->count > 0); /* a fresh one shows the demo */
+    const char *none[] = { NULL };
+    ui_history_track(&h, none, 0);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -242,5 +270,6 @@ int main(void)
     RUN_TEST(test_fields_are_named_as_the_file_names_them);
     RUN_TEST(test_presets_json_names_pc_readings_and_keeps_them);
     RUN_TEST(test_presets_json_refuses_a_bad_pc_reading);
+    RUN_TEST(test_the_demo_leaves_a_restored_series_alone);
     return UNITY_END();
 }

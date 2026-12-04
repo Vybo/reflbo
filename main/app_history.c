@@ -148,7 +148,9 @@ void app_history_service(void)
     for (int i = 0; i < UI_HIST_SERIES; i++) {
         pending |= kept(h->series[i]) && h->series[i]->file == UI_HIST_FILE_PENDING;
     }
-    if (pending && timekeeping_valid() && (h = ready()) != NULL) { /* no valid clock: the files wait (spec §5.3) */
+    /* no valid clock: the files wait (spec §5.3); nor at the critical screen's KEY checks, which draw no chart: the
+     * series stay pending, so its sleep doesn't save over their files either */
+    if (pending && timekeeping_valid() && !app_state()->critical && (h = ready()) != NULL) {
         uint32_t now_ms = (uint32_t)app_uptime_ms();
         for (int i = 0; i < UI_HIST_SERIES; i++) {
             if (kept(h->series[i]) && h->series[i]->file == UI_HIST_FILE_PENDING) {

@@ -16,6 +16,7 @@
 #include "st7305.h"
 #include "storage.h"
 #include "timekeeping.h"
+#include "ui_history_file.h"
 #include "timekeeping_zones.h"
 
 /* The menu on the device (spec §5.7): builds the model from the app's state, carries out what the
@@ -385,11 +386,16 @@ static void apply(const ui_menu_intent_t *in)
         case UI_MI_REBOOT:
             app_restart(LS_T_REBOOTING, false);
             break;
-        case UI_MI_SAVE_OFF: /* D50: the firmware can't see PWR (gotcha 1), so it saves first and says so */
+        case UI_MI_SAVE_OFF: { /* D50: the firmware can't see PWR (gotcha 1), so it saves first and says so */
             app_menu_close();
+            app_ui_power_off(UI_POWER_OFF_SAVING); /* drawn before the save: PWR isn't safe yet */
             app_history_save();
-            app_ui_power_off(true);
+            ui_hist_save_state_t left = ui_history_save_state(app_pc_history(), timekeeping_valid());
+            app_ui_power_off(left == UI_HIST_SAVED      ? UI_POWER_OFF_SAVED
+                             : left == UI_HIST_NO_CLOCK ? UI_POWER_OFF_NO_CLOCK
+                                                        : UI_POWER_OFF_FAILED);
             return;
+        }
         case UI_MI_FACTORY_RESET:
             app_factory_reset();
             break;

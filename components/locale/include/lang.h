@@ -92,6 +92,11 @@ typedef enum {
     LS_OFF_SAVED, /* D50: Save and power off's screen */
     LS_OFF_HOLD,
     LS_OFF_BACK,
+    LS_OFF_SAVING, /* D50 review: the save in progress, and when nothing could be saved */
+    LS_OFF_WAIT,
+    LS_OFF_NOT_SAVED,
+    LS_OFF_NO_CLOCK,
+    LS_OFF_FAILED,
     /* Config mode and the first run (spec §5.5, §10.2) */
     LS_C_TITLE,
     LS_C_CLOSES_IN, /* followed by " 9 min" */

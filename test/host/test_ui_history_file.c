@@ -185,6 +185,20 @@ static void test_a_push_marks_it_unsaved(void)
     TEST_ASSERT_TRUE(s->unsaved);
 }
 
+/* D50 review: Save and power off says what was saved: all of it, nothing for want of a clock, or less after a
+ * failed write. */
+static void test_the_save_state_says_what_is_left(void)
+{
+    ui_series_t *s = fresh("env.temp");
+    TEST_ASSERT_EQUAL(UI_HIST_SAVED, ui_history_save_state(&s_h, true)); /* nothing new: all in flash */
+    ui_series_push(s, 1000, 21.0f);
+    TEST_ASSERT_EQUAL(UI_HIST_NO_CLOCK, ui_history_save_state(&s_h, false));
+    TEST_ASSERT_EQUAL(UI_HIST_LEFT_UNSAVED, ui_history_save_state(&s_h, true)); /* a write failed */
+    s->unsaved = false;
+    TEST_ASSERT_EQUAL(UI_HIST_SAVED, ui_history_save_state(&s_h, true));
+    TEST_ASSERT_EQUAL(UI_HIST_SAVED, ui_history_save_state(NULL, false)); /* no chart: nothing to keep */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -194,5 +208,6 @@ int main(void)
     RUN_TEST(test_the_past_goes_before_what_came_since);
     RUN_TEST(test_no_valid_clock_saves_nothing);
     RUN_TEST(test_a_push_marks_it_unsaved);
+    RUN_TEST(test_the_save_state_says_what_is_left);
     return UNITY_END();
 }

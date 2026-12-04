@@ -25,3 +25,11 @@ size_t ui_series_to_file(const ui_series_t *s, uint32_t now_ms, int64_t now_utc_
  * before `now_utc_ms`, on `now_ms`'s clock; what `s` holds wins where they overlap. Marks `s` restored. False, with
  * `s` untouched, for a file that isn't valid: its magic, version, CRC or length, or another series' name. */
 bool ui_series_from_file(ui_series_t *s, const uint8_t *in, size_t len, uint32_t now_ms, int64_t now_utc_ms);
+
+typedef enum {
+    UI_HIST_SAVED,        /* every charted series is in flash, or there is none */
+    UI_HIST_NO_CLOCK,     /* values only in RAM: no valid clock to date them */
+    UI_HIST_LEFT_UNSAVED, /* values only in RAM though the clock is valid: a write failed */
+} ui_hist_save_state_t;
+/* What a save left behind (D50: Save and power off says so); `h` NULL: no chart. */
+ui_hist_save_state_t ui_history_save_state(const ui_history_t *h, bool clock_valid);

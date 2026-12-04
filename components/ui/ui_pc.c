@@ -151,6 +151,9 @@ void ui_pc_demo_history(ui_history_t *h, uint32_t now_ms)
         char name[UI_HIST_NAME_LEN];
         snprintf(name, sizeof(name), "pc.%s", k_demo[k].id);
         ui_series_t *s = ui_history_find(h, name);
+        if (s != NULL && s->file == UI_HIST_FILE_DONE) {
+            continue; /* D50: the owner's own, from flash: the next save would keep the demo's points */
+        }
         for (int i = 0; s != NULL && i < DEMO_N; i++) {
             ui_series_push(s, now_ms - (uint32_t)(DEMO_N - 1 - i) * 1000u, series[k][i]);
         }

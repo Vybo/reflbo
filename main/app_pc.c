@@ -552,15 +552,16 @@ void app_pc_demo(bool on)
             ui_pc_demo_history(&s_hist, (uint32_t)app_uptime_ms());
         }
     } else if (!on && s_demo) {
-        s_demo = s_have_vals = false;
+        s_have_vals = false;
         if (s_demo_filled && i >= 0) {
             for (int k = 0; k < ui_preset_slots(&p->presets[i]); k++) {
                 p->presets[i].slots[k] = UI_FIELD_NONE;
                 ui_presets_set_visual(p, i, k, NULL);
             }
             app_ui_save_presets();
-            app_pc_presets_changed();
+            app_pc_presets_changed(); /* still in the demo: its fields' files aren't deleted (D50) */
         }
+        s_demo = false;
         s_demo_filled = false;
         load_cache(); /* the PC's own catalogue again */
     }

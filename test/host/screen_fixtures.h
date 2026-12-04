@@ -206,7 +206,10 @@ static inline bool fixture_screen(const char *name, gfx_fb_t *fb)
     } else if (strncmp(name, "power_off", 9) == 0) { /* D50: Save and power off */
         ui_context_t ctx = fixture_context();
         ctx.lang = lang;
-        ui_draw_power_off(fb, &ctx);
+        ui_draw_power_off(fb, &ctx, strstr(name, "saving")    ? UI_POWER_OFF_SAVING
+                                    : strstr(name, "noclock") ? UI_POWER_OFF_NO_CLOCK
+                                    : strstr(name, "failed")  ? UI_POWER_OFF_FAILED
+                                                              : UI_POWER_OFF_SAVED);
         return true;
     } else {
         return false;
@@ -224,4 +227,5 @@ static const char *const k_screen_fixtures[] = { "menu_root_en", "menu_root_cs",
                                                  "config_station_ap_cs", "config_station_back_en", "config_station_back_cs",
                                                  "first_run_en", "first_run_invalid_cs", "message_short_en",
                                                  "message_long_en", "message_long_cs", "message_inverted_en",
-                                                 "power_off_en", "power_off_cs" };
+                                                 "power_off_en", "power_off_cs", "power_off_saving_en",
+                                                 "power_off_noclock_cs", "power_off_failed_en" };

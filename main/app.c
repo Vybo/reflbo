@@ -360,7 +360,7 @@ static void handle_button(board_button_t button, gesture_t gesture)
         app_radar_loop_stop(); /* spec §11.2: KEY short still switches the preset */
     }
     if (app_ui_power_off_shown()) { /* D50: not switched off after all: the dashboard again */
-        app_ui_power_off(false);
+        app_ui_power_off(UI_POWER_OFF_NONE);
     } else if (app_menu_is_open()) {
         bool held = gesture == GESTURE_LONG;
         app_menu_key(button == BOARD_BUTTON_KEY ? (held ? UI_MENU_KEY_SELECT : UI_MENU_KEY_NEXT)

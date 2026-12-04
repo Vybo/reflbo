@@ -31,7 +31,7 @@ EXT_RAM_BSS_ATTR static char s_file[UI_PRESETS_JSON_MAX];
 EXT_RAM_BSS_ATTR static char s_settings_base[SETTINGS_FILE_MAX]; /* settings.json as read: unknown keys stay */
 static char s_err[UI_PRESET_ERR_LEN];
 static char s_toast[64];
-static bool s_power_off; /* D50: Save and power off's screen is up, until a button */
+static ui_power_off_t s_power_off; /* D50: Save and power off's screen, until a button */
 static int64_t s_toast_until_ms;
 
 #define LEARN_PATH "/fs/state/battery_learn.txt" /* the battery learning session in base64 (D21) */
@@ -269,8 +269,8 @@ void app_ui_render(void)
     app_ui_context(&ctx);
     if (s.critical) {
         ui_draw_critical(fb, &ctx);
-    } else if (s_power_off) {
-        ui_draw_power_off(fb, &ctx);
+    } else if (s_power_off != UI_POWER_OFF_NONE) {
+        ui_draw_power_off(fb, &ctx, s_power_off);
     } else if (app_config_shows_setup()) { /* while a phone is logged in, the dashboard (D20) */
         app_config_draw(fb, ctx.lang);
     } else if (s.first_run) {
@@ -292,15 +292,15 @@ void app_ui_render(void)
     }
 }
 
-void app_ui_power_off(bool shown)
+void app_ui_power_off(ui_power_off_t state)
 {
-    s_power_off = shown;
+    s_power_off = state;
     app_ui_render();
 }
 
 bool app_ui_power_off_shown(void)
 {
-    return s_power_off;
+    return s_power_off != UI_POWER_OFF_NONE;
 }
 
 void app_ui_toast(const char *text)

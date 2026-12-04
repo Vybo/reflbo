@@ -261,3 +261,14 @@ bool ui_series_from_file(ui_series_t *s, const uint8_t *in, size_t len, uint32_t
     s->file = UI_HIST_FILE_DONE;
     return true;
 }
+
+ui_hist_save_state_t ui_history_save_state(const ui_history_t *h, bool clock_valid)
+{
+    for (int i = 0; h != NULL && i < UI_HIST_SERIES; i++) {
+        const ui_series_t *s = h->series[i];
+        if (s != NULL && s->name[0] && s->unsaved) {
+            return clock_valid ? UI_HIST_LEFT_UNSAVED : UI_HIST_NO_CLOCK;
+        }
+    }
+    return UI_HIST_SAVED;
+}

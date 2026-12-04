@@ -287,7 +287,7 @@ Any number on the device can show as more than its value: in the preset editor, 
 
 <p><img src="images/panel/classic-visuals.png" width="400" alt="The Classic layout with its small slots as visuals: the indoor temperature as a chart, the humidity as a ring, the panels' power as a gauge from 0 to 7 kW, and the battery as a bar"> <img src="images/panel/visuals.png" width="400" alt="The four visuals side by side: a history chart, a bar, a ring and an arc gauge, each with its value"></p>
 
-- **History chart**: the last 10 s to 1 h from each value, or 2 to 24 h from each minute's low, mean and high. Numbers over the chart show the latest value, the range's ends and the span. The history lives in memory only: a restart or a deep sleep starts it again. A gap in the values stays a gap.
+- **History chart**: the last 10 s to 1 h from each value, or 2 to 24 h from each minute's low, mean and high. Numbers over the chart show the latest value, the range's ends and the span. The history of the last 24 hours is kept in flash too: saved every hour while something changed, before night sleep and before every restart or update, and back once the clock is set, so a chart goes on after the night, a restart or a power-off (after one, once the first sync sets the clock). The PWR button cuts the power at once, before the device can save: to keep the last hour too, switch off with **Menu ▸ System ▸ Save and power off**, then hold PWR. A gap in the values stays a gap.
 - **Bar, Ring, Gauge**: the value between a minimum and a maximum.
 - **Minimum and maximum**: left empty, they are the field's own range (a PC reading's from the app), else automatic: a chart's from the values in view, a bar's, ring's or gauge's from 0 to a round number past the value. Powers and energies take their bounds in kW and kWh.
 
@@ -368,7 +368,7 @@ Hold KEY to open the menu. KEY moves to the next item and, held, opens it; BOOT 
 | Display | How often the dashboard is redrawn (1–15 min), the panel's refresh rate (0.25–8 Hz) |
 | Sensors | Temperature and humidity offsets, °C or °F |
 | Info | Battery, firmware, device name, IP and MAC address, the last sync, uptime |
-| System | Language, restart, factory reset (confirmed by holding KEY) |
+| System | Language, restart, save and power off (the charts' history saved, then "Hold PWR now"), factory reset (confirmed by holding KEY) |
 
 <p><img src="images/panel/menu.png" width="400" alt="The menu: Presets, Wi-Fi, Sync, Time, Display, Sensors and Info, with the button hints at the bottom"> <img src="images/panel/menu-time.png" width="400" alt="The Time menu: set date and time 20:48, 24-hour clock on, time zone Europe/London being changed"></p>
 
@@ -462,6 +462,6 @@ tools/idf.sh exec python tools/devlog.py --cmd "field set env.temp -5.5" --cmd "
 ## Coming next
 
 - **Audio (M9, planned).** Alarms that ring from sleep, with snooze; internet radio.
-- **microSD (M10, planned).** Uses to be agreed, such as history and graphs, sounds and station lists, or a detailed map.
+- **microSD (M10, planned).** Agreed: the charts' history kept on the card when one is in, as a setting. Other uses to be agreed, such as longer histories and graphs, sounds and station lists, or a detailed map.
 
 The roadmap is in [AGENTS.md](../AGENTS.md#2-status-and-roadmap).

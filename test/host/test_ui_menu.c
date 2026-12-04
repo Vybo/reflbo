@@ -182,6 +182,15 @@ static void test_factory_reset_asks_first(void)
     TEST_ASSERT_EQUAL_INT(UI_MI_REBOOT, in.item);
 }
 
+/* D50: Save and power off saves at once: nothing is lost, so no question. */
+static void test_save_and_power_off_is_an_action(void)
+{
+    open_item(UI_MI_SYSTEM);
+    ui_menu_intent_t in = open_item(UI_MI_SAVE_OFF);
+    TEST_ASSERT_EQUAL(UI_MENU_ACTION, in.kind);
+    TEST_ASSERT_EQUAL_INT(UI_MI_SAVE_OFF, in.item);
+}
+
 static void test_hidden_items_are_skipped_and_info_does_nothing(void)
 {
     s_model.hidden[UI_MI_DISPLAY] = true;
@@ -381,6 +390,7 @@ int main(void)
     RUN_TEST(test_the_date_time_editor_walks_its_fields_and_keeps_the_day_valid);
     RUN_TEST(test_the_date_time_editor_starts_in_2026_after_the_clock_was_lost);
     RUN_TEST(test_factory_reset_asks_first);
+    RUN_TEST(test_save_and_power_off_is_an_action);
     RUN_TEST(test_hidden_items_are_skipped_and_info_does_nothing);
     RUN_TEST(test_the_wifi_section_asks_before_it_forgets_anything);
     RUN_TEST(test_info_shows_the_network_addresses);

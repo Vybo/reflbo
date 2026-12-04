@@ -15,6 +15,8 @@ void ui_draw_toast(gfx_fb_t *fb, const char *text);
 void ui_draw_message_banner(gfx_fb_t *fb, const ui_context_t *ctx);
 /* The last screen before the battery gives out (spec §8): nothing else updates after it. */
 void ui_draw_critical(gfx_fb_t *fb, const ui_context_t *ctx);
+/* Save and power off (D50): the history is saved, and the PWR button switches the board off; KEY or BOOT go back. */
+void ui_draw_power_off(gfx_fb_t *fb, const ui_context_t *ctx);
 /* The first run (spec §5.5): what the buttons do, and the clock if the time is valid. */
 void ui_draw_first_run(gfx_fb_t *fb, const ui_context_t *ctx);
 

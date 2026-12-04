@@ -64,6 +64,7 @@ typedef enum {
     LS_M_SYSTEM,
     LS_M_LANGUAGE,
     LS_M_REBOOT,
+    LS_M_SAVE_OFF, /* D50 */
     LS_M_FACTORY_RESET,
     LS_ON,
     LS_OFF,
@@ -88,6 +89,9 @@ typedef enum {
     LS_T_UPDATED,   /* a firmware upload finished; the board restarts */
     LS_BATTERY_EMPTY,
     LS_CHARGE_ME,
+    LS_OFF_SAVED, /* D50: Save and power off's screen */
+    LS_OFF_HOLD,
+    LS_OFF_BACK,
     /* Config mode and the first run (spec §5.5, §10.2) */
     LS_C_TITLE,
     LS_C_CLOSES_IN, /* followed by " 9 min" */

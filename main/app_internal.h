@@ -173,6 +173,8 @@ int app_history_save(void);             /* every changed, restored series now; h
 void app_history_forget(const char *name); /* no chart shows the field: its files go */
 void app_history_erasing(void);         /* a factory reset: nothing more is written */
 void app_history_status(void);          /* `history status` */
+void app_ui_power_off(bool shown);      /* Save and power off's screen, until a button (D50) */
+bool app_ui_power_off_shown(void);
 bool app_on_app_task(void);
 /* A step on demand (D49, spec §9.3), as a sync runs it but not a sync: Sync now's refusals, and ESP_ERR_INVALID_ARG
  * with the reason in `*why` for Wi-Fi or a step with nothing to run (sync_alone_refusal()). */

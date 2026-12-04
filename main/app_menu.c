@@ -385,6 +385,11 @@ static void apply(const ui_menu_intent_t *in)
         case UI_MI_REBOOT:
             app_restart(LS_T_REBOOTING, false);
             break;
+        case UI_MI_SAVE_OFF: /* D50: the firmware can't see PWR (gotcha 1), so it saves first and says so */
+            app_menu_close();
+            app_history_save();
+            app_ui_power_off(true);
+            return;
         case UI_MI_FACTORY_RESET:
             app_factory_reset();
             break;

@@ -64,6 +64,7 @@ typedef enum {
     UI_MI_SYSTEM,
     UI_MI_LANGUAGE,      /* choice: the language packs */
     UI_MI_REBOOT,        /* action */
+    UI_MI_SAVE_OFF,      /* action (D50): the charts' history saved, then "hold PWR" */
     UI_MI_FACTORY_RESET, /* action, confirmed first */
     UI_MI_COUNT,
 } ui_menu_item_t;

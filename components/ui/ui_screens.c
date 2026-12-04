@@ -57,6 +57,18 @@ void ui_draw_critical(gfx_fb_t *fb, const ui_context_t *ctx)
     }
 }
 
+void ui_draw_power_off(gfx_fb_t *fb, const ui_context_t *ctx)
+{
+    gfx_reset_clip(fb);
+    gfx_clear(fb, GFX_WHITE);
+    gfx_text_in_rect(fb, &gfx_font_sans_bold_28, (gfx_rect_t){ 0, 96, fb->width, 36 }, GFX_ALIGN_CENTER,
+                     lang_str(ctx->lang, LS_OFF_SAVED), GFX_BLACK);
+    gfx_text_in_rect(fb, &gfx_font_sans_20, (gfx_rect_t){ 0, 140, fb->width, 28 }, GFX_ALIGN_CENTER,
+                     lang_str(ctx->lang, LS_OFF_HOLD), GFX_BLACK);
+    gfx_text_in_rect(fb, &gfx_font_sans_16, (gfx_rect_t){ 0, 244, fb->width, 24 }, GFX_ALIGN_CENTER,
+                     lang_str(ctx->lang, LS_OFF_BACK), GFX_BLACK);
+}
+
 void ui_draw_first_run(gfx_fb_t *fb, const ui_context_t *ctx)
 {
     gfx_reset_clip(fb);

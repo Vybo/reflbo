@@ -81,6 +81,7 @@ static const node_t k_nodes[UI_MI_COUNT] = {
     [UI_MI_SYSTEM] = { .label = LS_M_SYSTEM, .kind = K_SECTION, .parent = UI_MI_ROOT },
     [UI_MI_LANGUAGE] = { .label = LS_M_LANGUAGE, .kind = K_CHOICE, .parent = UI_MI_SYSTEM },
     [UI_MI_REBOOT] = { .label = LS_M_REBOOT, .kind = K_ACTION, .parent = UI_MI_SYSTEM },
+    [UI_MI_SAVE_OFF] = { .label = LS_M_SAVE_OFF, .kind = K_ACTION, .parent = UI_MI_SYSTEM },
     [UI_MI_FACTORY_RESET] = { .label = LS_M_FACTORY_RESET, .kind = K_ACTION, .parent = UI_MI_SYSTEM,
                               .confirm = true, .question = LS_CONFIRM_FACTORY_RESET },
 };

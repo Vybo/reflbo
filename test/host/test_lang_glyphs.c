@@ -34,9 +34,8 @@ static void check_text(const lang_t *lang, const char *what, int index, const ch
 
 static void test_every_pack_text_has_its_glyphs(void)
 {
-    const char *const codes[] = { "en", "cs", "pl" };
-    for (int c = 0; c < 3; c++) {
-        const lang_t *lang = lang_get(codes[c]);
+    for (int c = 0; c < LANG_PACK_COUNT; c++) {
+        const lang_t *lang = lang_pack(c);
         for (int id = 0; id < LS_COUNT; id++) {
             check_text(lang, "string", id, lang_str(lang, (lang_str_t)id));
         }
@@ -57,10 +56,9 @@ static void test_every_pack_text_has_its_glyphs(void)
 
 static void test_every_holiday_name_has_its_glyphs(void)
 {
-    const char *const codes[] = { "cs", "pl" };
-    for (int c = 0; c < 2; c++) {
-        const lang_t *lang = lang_get(codes[c]);
-        for (int month = 1; month <= 12; month++) {
+    for (int c = 0; c < LANG_PACK_COUNT; c++) {
+        const lang_t *lang = lang_pack(c);
+        for (int month = 1; month <= 12 && lang->holiday != NULL; month++) {
             for (int day = 1; day <= 31; day++) {
                 const char *name = lang->holiday(2026, month, day);
                 if (name != NULL) {

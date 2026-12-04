@@ -52,8 +52,6 @@ static const char *const k_units[] = { "°C", "°F" };
 static const uint16_t k_sync_min[] = { 15, 30, 60, 120, 180, 360, 720, 1440 }; /* spec §9.3: 15-1440 */
 static const char *const k_sync_labels[] = { "15 min", "30 min", "1 h", "2 h", "3 h", "6 h", "12 h", "24 h" };
 #define SYNC_STEPS ((int)(sizeof(k_sync_min) / sizeof(k_sync_min[0])))
-static const char *const k_languages[] = { "en", "cs" };
-#define LANGUAGE_COUNT ((int)(sizeof(k_languages) / sizeof(k_languages[0])))
 
 static ui_menu_t s_menu;
 static ui_menu_model_t s_model;
@@ -61,7 +59,7 @@ static bool s_open;
 static int64_t s_deadline_ms;
 static const char *s_preset_names[UI_PRESET_MAX];
 static const char *s_zone_names[ZONES_MAX];
-static const char *s_language_names[LANGUAGE_COUNT];
+static const char *s_language_names[LANG_PACK_COUNT];
 static char s_rate_text[RATE_COUNT][12];
 static const char *s_rates[RATE_COUNT];
 static char s_info[9][80];
@@ -194,14 +192,14 @@ static void build_model(void)
     m->choice_count[UI_MI_UNITS] = 2;
     m->value[UI_MI_UNITS] = set->fahrenheit;
 
-    for (int i = 0; i < LANGUAGE_COUNT; i++) {
-        s_language_names[i] = lang_get(k_languages[i])->name;
-        if (strcmp(set->language, k_languages[i]) == 0) {
+    for (int i = 0; i < LANG_PACK_COUNT; i++) {
+        s_language_names[i] = lang_pack(i)->name;
+        if (strcmp(set->language, lang_pack(i)->code) == 0) {
             m->value[UI_MI_LANGUAGE] = i;
         }
     }
     m->choices[UI_MI_LANGUAGE] = s_language_names;
-    m->choice_count[UI_MI_LANGUAGE] = LANGUAGE_COUNT;
+    m->choice_count[UI_MI_LANGUAGE] = LANG_PACK_COUNT;
 
     ui_context_t ctx;
     app_ui_context(&ctx);
@@ -340,11 +338,12 @@ static void apply(const ui_menu_intent_t *in)
             set->fahrenheit = in->value == 1;
             save_settings = true;
             break;
-        case UI_MI_LANGUAGE:
-            snprintf(set->language, sizeof(set->language), "%s",
-                     k_languages[in->value < LANGUAGE_COUNT ? in->value : 0]);
+        case UI_MI_LANGUAGE: {
+            const lang_t *pack = lang_pack((int)in->value);
+            snprintf(set->language, sizeof(set->language), "%s", (pack != NULL ? pack : lang_pack(0))->code);
             save_settings = true;
             break;
+        }
         default:
             break;
         }

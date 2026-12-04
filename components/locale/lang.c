@@ -8,6 +8,7 @@ extern const lang_t lang_cs;
 extern const lang_t lang_pl;
 
 static const lang_t *const k_packs[] = { &lang_en, &lang_cs, &lang_pl };
+_Static_assert(sizeof(k_packs) / sizeof(k_packs[0]) == LANG_PACK_COUNT, "LANG_PACK_COUNT counts k_packs");
 
 const lang_t *lang_get(const char *code)
 {
@@ -17,6 +18,11 @@ const lang_t *lang_get(const char *code)
         }
     }
     return &lang_en;
+}
+
+const lang_t *lang_pack(int index)
+{
+    return index >= 0 && index < LANG_PACK_COUNT ? k_packs[index] : NULL;
 }
 
 const char *lang_str(const lang_t *lang, lang_str_t id)

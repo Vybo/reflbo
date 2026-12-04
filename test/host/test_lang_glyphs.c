@@ -34,8 +34,8 @@ static void check_text(const lang_t *lang, const char *what, int index, const ch
 
 static void test_every_pack_text_has_its_glyphs(void)
 {
-    const char *const codes[] = { "en", "cs" };
-    for (int c = 0; c < 2; c++) {
+    const char *const codes[] = { "en", "cs", "pl" };
+    for (int c = 0; c < 3; c++) {
         const lang_t *lang = lang_get(codes[c]);
         for (int id = 0; id < LS_COUNT; id++) {
             check_text(lang, "string", id, lang_str(lang, (lang_str_t)id));

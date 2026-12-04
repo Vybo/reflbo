@@ -83,8 +83,8 @@ static void test_decimals_keep_the_sign_below_one(void)
 
 static void test_every_string_exists_in_every_pack(void)
 {
-    const char *const codes[] = { "en", "cs" };
-    for (int c = 0; c < 2; c++) {
+    const char *const codes[] = { "en", "cs", "pl" };
+    for (int c = 0; c < 3; c++) {
         const lang_t *lang = lang_get(codes[c]);
         TEST_ASSERT_EQUAL_STRING(codes[c], lang->code);
         for (int id = 0; id < LS_COUNT; id++) {

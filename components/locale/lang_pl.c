@@ -4,7 +4,8 @@
 #include "util_calendar.h"
 #include "util_time.h"
 
-/* Polish. Dates use the genitive month: "Poniedziałek 25 września". */
+/* Polish (spec §5.8). Dates use the genitive month: "Piątek 25 września". No name-day calendar: as for
+ * Czech, it waits for a source whose licence allows redistribution (D16). */
 
 static void format_date(const lang_t *lang, const struct tm *tm, lang_date_style_t style, char *out, size_t size)
 {
@@ -126,7 +127,7 @@ const lang_t lang_pl = {
         [LS_HINT_BROWSE] = "KEY następny · przytrzymaj: otwórz     BOOT wstecz · przytrzymaj: zamknij",
         [LS_HINT_EDIT] = "KEY + · przytrzymaj: zapisz     BOOT – · przytrzymaj: anuluj",
         [LS_HINT_DATETIME] = "KEY + · przytrzymaj: następny     BOOT – · przytrzymaj: anuluj",
-        [LS_HINT_CONFIRM] = "Przytrzymaj KEY aby potwierdzić · BOOT anuluje",
+        [LS_HINT_CONFIRM] = "Przytrzymaj KEY, aby potwierdzić · BOOT anuluje",
         [LS_CONFIRM_FACTORY_RESET] = "Usunąć wszystkie ustawienia i profile?",
         [LS_CONFIRM_FORGET_NETWORKS] = "Zapomnieć wszystkie zapisane sieci Wi-Fi?",
         [LS_CONFIRM_RESET_PASSWORD] = "Usunąć hasło panelu? Przy kolejnej wizycie ustawisz nowe.",
@@ -162,7 +163,7 @@ const lang_t lang_pl = {
         [LS_F_MENU] = "Przytrzymaj KEY, aby wejść do menu",
         [LS_F_CONTINUE] = "Naciśnij KEY, aby kontynuować",
         [LS_AIR_QUALITY] = "Jakość powietrza",
-        [LS_PM25] = "PM2.5",
+        [LS_PM25] = "PM2,5",
         [LS_PM10] = "PM10",
         [LS_POLLEN] = "Pyłki",
         [LS_POLLEN_ALDER] = "Olsza",
@@ -172,7 +173,7 @@ const lang_t lang_pl = {
         [LS_POLLEN_OLIVE] = "Oliwka",
         [LS_POLLEN_RAGWEED] = "Ambrozja",
         [LS_AQ_GOOD] = "Dobra",
-        [LS_AQ_FAIR] = "Aceptowalna",
+        [LS_AQ_FAIR] = "Akceptowalna",
         [LS_AQ_MODERATE] = "Umiarkowana",
         [LS_AQ_POOR] = "Zła",
         [LS_AQ_VERY_POOR] = "Bardzo zła",
@@ -289,15 +290,19 @@ const lang_t lang_pl = {
         [LS_M_PC_SESSION] = "Sesja",
         [LS_PC_NONE] = "Brak",
         [LS_PC_OFF] = "Wyłączony",
+        [LS_MESSAGE] = "Wiadomość",
+        [LS_M_MQTT] = "MQTT",
+        [LS_MQTT_CONNECTED] = "Połączono",
+        [LS_SYNC_STEP_MQTT] = "MQTT",
     },
     .weekdays = { "Niedziela", "Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota" },
     .weekdays_short = { "Nie", "Pon", "Wto", "Śro", "Czw", "Pią", "Sob" },
-    /* Formy dopełniacza (genitive) używane w datach długich */
-    .months = { "stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października",
-    "listopada", "grudnia" },
+    /* genitive, the form dates use */
+    .months = { "stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września",
+                "października", "listopada", "grudnia" },
     .months_short = { "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru" },
-    .moon_phases = { "Nów", "Przybierający sierp", "Pierwsza kwadra", "Przybierający księżyc", "Pełnia", "Ubywający księżyc",
-    "Ostatnia kwadra", "Ubywający sierp" },
+    .moon_phases = { "Nów", "Przybierający sierp", "Pierwsza kwadra", "Przybierający księżyc", "Pełnia",
+                     "Ubywający księżyc", "Ostatnia kwadra", "Ubywający sierp" },
     .moon_phases_short = { "Nów", "Sierp", "1. kwadra", "Przybywa", "Pełnia", "Ubywa", "Ostat. kw.", "Sierp" },
     .decimal_sep = ',',
     .first_weekday = 1,

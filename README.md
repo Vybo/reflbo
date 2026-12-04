@@ -24,7 +24,7 @@ Firmware for the Waveshare [ESP32-S3-RLCD-4.2](https://docs.waveshare.com/ESP32-
 - **Battery first.** Wi-Fi only for a sync, once a day by default; light sleep between the minute updates; a battery gauge that can learn its cell.
 - **Accurate time.** NTP to the millisecond, a trim for the clock chip's drift, and time zones with daylight saving.
 - **Set up from a phone.** The device's own Wi-Fi with a QR code, then a password-protected web configurator: presets, sync, location, radars, firmware updates with rollback, backup and restore.
-- **Two buttons.** KEY and BOOT drive everything, including an on-device menu, in English or Czech.
+- **Two buttons.** KEY and BOOT drive everything, including an on-device menu, in English, Czech or Polish.
 - **Checkable without the device.** Every screen renders on the host, golden images guard each layout, and the USB console takes screenshots.
 
 ## Gallery

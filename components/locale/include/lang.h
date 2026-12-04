@@ -278,6 +278,9 @@ typedef struct lang {
 
 /* The pack for a code such as "en"; English for NULL or an unknown code. */
 const lang_t *lang_get(const char *code);
+/* The packs in the menu's order, English first: index 0 to LANG_PACK_COUNT - 1; NULL outside it. */
+#define LANG_PACK_COUNT 3
+const lang_t *lang_pack(int index);
 const char *lang_str(const lang_t *lang, lang_str_t id);
 /* An out-of-range tm writes an empty string. */
 void lang_format_date(const lang_t *lang, const struct tm *tm, lang_date_style_t style, char *out, size_t size);

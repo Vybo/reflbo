@@ -151,7 +151,7 @@ target_compile_options(power_logic PRIVATE ${REFLBO_WARNINGS})
 
 # locale: pure C language packs.
 add_library(locale STATIC ${REPO_ROOT}/components/locale/lang.c ${REPO_ROOT}/components/locale/lang_en.c
-            ${REPO_ROOT}/components/locale/lang_cs.c)
+            ${REPO_ROOT}/components/locale/lang_cs.c ${REPO_ROOT}/components/locale/lang_pl.c)
 target_include_directories(locale PUBLIC ${REPO_ROOT}/components/locale/include)
 target_compile_options(locale PRIVATE ${REFLBO_WARNINGS})
 target_link_libraries(locale PRIVATE util)

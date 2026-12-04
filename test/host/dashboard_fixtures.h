@@ -597,6 +597,18 @@ static inline bool fixture_dashboard(const char *name, ui_context_t *ctx, ui_pre
         preset->slots[1] = UI_FIELD_PV_CHART;
         preset->slots[2] = UI_FIELD_EN_FLOW;
         fixture_solar_ctx(ctx, true, false);
+    } else if (strlen(name) > 3 && strlen(name) < 64 && strcmp(name + strlen(name) - 3, "_pl") == 0) {
+        /* any fixture in Polish (D51): "home_pl" is "home", "solar_pl" is "solar_cs" where only that exists */
+        char base[64];
+        snprintf(base, sizeof(base), "%.*s", (int)strlen(name) - 3, name);
+        if (!fixture_dashboard(base, ctx, preset)) {
+            char cs[68];
+            snprintf(cs, sizeof(cs), "%s_cs", base);
+            if (!fixture_dashboard(cs, ctx, preset)) {
+                return false;
+            }
+        }
+        ctx->lang = lang_get("pl");
     } else {
         return false;
     }

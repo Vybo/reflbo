@@ -788,10 +788,38 @@ static void test_mqtt_fields_have_names_and_numbers_take_visuals(void)
     TEST_ASSERT_TRUE(ui_value_numeric(&v));
 }
 
+/* The words a field copies into a fixed buffer fit it whole in every pack: the sky, the UV and air-quality bands
+ * and the pollen types into `extra`, the Moon's short names into `short_text`, the days' unit into `unit` (D51:
+ * the Polish pack's first "partly cloudy" took 24 bytes, one past `extra`). */
+static void test_every_packs_words_fit_their_buffers(void)
+{
+    static const lang_str_t k_ranges[][2] = { { LS_WX_CLEAR, LS_WX_UNKNOWN },
+                                              { LS_UV_LOW, LS_UV_EXTREME },
+                                              { LS_AQ_GOOD, LS_AQ_EXTREMELY_POOR },
+                                              { LS_POLLEN_ALDER, LS_POLLEN_RAGWEED } };
+    ui_value_t v;
+    for (int p = 0; p < LANG_PACK_COUNT; p++) {
+        const lang_t *lang = lang_pack(p);
+        char msg[48];
+        for (size_t r = 0; r < sizeof(k_ranges) / sizeof(k_ranges[0]); r++) {
+            for (int id = k_ranges[r][0]; id <= (int)k_ranges[r][1]; id++) {
+                snprintf(msg, sizeof(msg), "%s string %d", lang->code, id);
+                TEST_ASSERT_TRUE_MESSAGE(strlen(lang_str(lang, (lang_str_t)id)) < sizeof(v.extra), msg);
+            }
+        }
+        for (int i = 0; i < 8; i++) {
+            snprintf(msg, sizeof(msg), "%s moon %d", lang->code, i);
+            TEST_ASSERT_TRUE_MESSAGE(strlen(lang->moon_phases_short[i]) < sizeof(v.short_text), msg);
+        }
+        TEST_ASSERT_TRUE(strlen(lang_str(lang, LS_DAYS_UNIT)) < sizeof(v.unit));
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_names_map_both_ways);
+    RUN_TEST(test_every_packs_words_fit_their_buffers);
     RUN_TEST(test_temperature_rounds_to_tenths_with_unit_and_trend);
     RUN_TEST(test_fahrenheit_converts_values);
     RUN_TEST(test_humidity_battery_and_days_left);

@@ -43,7 +43,7 @@ reflbo turns the Waveshare ESP32-S3-RLCD-4.2 into a battery-powered desk display
 | D1 | Our own immediate-mode 1-bpp renderer | LVGL is not used |
 | D2 | ESP-IDF v5.5.x (v5.5.5 at the time of writing) | Revisit v6.x after M5 |
 | D3 | Light sleep is the default idle strategy (M2 measurement, 2026-09-28) | Both drew 11.5 mA at 5.24 V; the 3V3 converter's forced PWM dominates (§9.4). Deep sleep stays selectable |
-| D4 | English by default, structured as language packs | A Czech pack joins in M3 (D15) |
+| D4 | English by default, structured as language packs | A Czech pack joins in M3 (D15), a Polish one with D51 |
 | D5 | Home Assistant over MQTT with HA MQTT discovery | |
 | D6 | Power is best effort; an average below 2 mA is the stretch goal | |
 | D7 | Other local devices publish to MQTT, and the device maps topics to fields | Same mechanism as HA values (§12.5) |
@@ -90,6 +90,7 @@ reflbo turns the Waveshare ESP32-S3-RLCD-4.2 into a battery-powered desk display
 | D48 | Owner, 2026-12-02: Home Assistant defines MQTT fields too, through a blueprint in this repository (§12.12): it publishes the field list when its automation is saved and the values just before the board's next sync (live in sync mode `always`); HA's fields sit beside the page's, read-only there; non-numeric states go as HA's translated words; per-entity overrides, which can also place a field in a preset's slot or cell, as a value or a visual. Whole presets from HA (an exported preset carried by HA) are declined; a layout editor in HA (a custom integration or card) waits for later (§19) | The dashboard's data chosen where the data lives, in HA's own UI, without editing mappings on the device |
 | D49 | Owner, 2026-12-03: each step of the sync can run alone, from a button on its row of the Sync page's last sync (§9.3, §10.3) or `sync now <step>`, beside Sync now, which still runs them all; a run alone isn't a sync (no last sync, retries, schedule or HA sync sensors) | After a change elsewhere (an automation in HA, a source's key), its data in seconds, without waiting for the next sync or running all of it |
 | D50 | Owner, 2026-12-04: the charts' history is kept in flash (§5.3): saved every hour while something changed, before night sleep, the critical-battery sleep and every restart, and from Menu ▸ System ▸ Save and power off, as the PWR button can't be seen (gotcha 1); restored once the clock is valid. M10 adds a setting to keep it on the microSD card when one is present (§14.5). A wire that lets the firmware see PWR is a later proposal (§19) | Charts of a day that survive the night's deep sleep, a restart and an update; a power cut loses at most an hour |
+| D51 | Owner, 2026-12-04: a Polish pack (`pl`), an outside contribution (GitHub PR #1, reaper7), joins `en` and `cs` (§5.8): every string, the dates with the genitive month, the decimal comma, the days off of Poland's act on them (Easter computed), no name days (as D16); Menu ▸ System ▸ Language and the web page offer it; the web UI stays English (D18) | Contributed under the repository's licence (GPL-3.0-only, D46). Completed and fitted on its branch before the merge: the strings M8 added, Pentecost and Wigilia, shorter words where host renders showed a cut, the menu's language list; tests check every pack's strings, glyphs and fits |
 
 ### 1.3 Out of scope for v1
 
@@ -573,7 +574,7 @@ Time       ▸ Set date and time · 24-hour clock · Time zone (short list)
 Display    ▸ Contrast · Update interval (1–15 min) · Refresh rate (0.25–8 Hz)
 Sensors    ▸ Temperature offset · Humidity offset · Units (°C/°F)
 Info       ▸ Battery V/% · Firmware · IP/MAC · Last sync result · Uptime · Free heap
-System     ▸ Language (English, Čeština) · Reboot · Save and power off (D50) · Factory reset (with confirmation)
+System     ▸ Language (English, Čeština, Polski) · Reboot · Save and power off (D50) · Factory reset (with confirmation)
 ```
 
 - The menu closes after 60 s without input.
@@ -609,8 +610,10 @@ System     ▸ Language (English, Čeština) · Reboot · Save and power off (D5
   - Decimal separator.
   - First day of the week.
   - The character set the pack needs, so `fontgen` can check coverage.
-- **v1.** Ships `en` and `cs` (D15). `settings.language` selects the pack.
+- **v1.** Ships `en` and `cs` (D15); `pl` joins with D51. `settings.language` selects the pack; an unknown code reads as English.
 - **Czech extras.** The `cs` pack also holds the public holidays: 1 January, Good Friday, Easter Monday, 1 and 8 May, 5 and 6 July, 28 September, 28 October, 17 November and 24–26 December (zákon č. 245/2000 Sb.). Easter is computed. The Czech name-day calendar (one entry per day of a leap year) waits for a source whose licence allows redistribution (D16, §20), so `date.nameday` stays empty with `cs` for now. `en` has neither table, so `date.nameday` and `date.holiday` stay empty with it.
+- **Polish extras** (D51). Dates read "Piątek 25 września", "Pią 25 wrz", "25 wrz" and "Pią 25", with the decimal comma and Monday first. The `pl` pack holds the days off of the act of 18 January 1951 as amended (Dz.U. 2025 poz. 296): 1 January, 6 January (from 2011), Easter Sunday and Monday, 1 and 3 May, Pentecost, Corpus Christi, 15 August, 1 and 11 November, 24 December (from 2025), 25 and 26 December. Easter is computed. Polish name days wait on the same question as Czech ones (D16, §20), so `date.nameday` stays empty with `pl` too.
+- **As built (D51).** The menu's Language takes its list from `locale` (`lang_pack()`, `LANG_PACK_COUNT`), so a new pack needs `lang.c`, its `lang_<code>.c` in both CMake lists and the web page's language list. The host tests check every pack: every string present and its glyphs in the text fonts (`test_lang`, `test_lang_glyphs`); the menu's hints, labels and titles and the toasts within their widths (`test_ui_menu`); the words a field copies into fixed buffers within their sizes (`test_ui_fields`); the split cells in Polish (`test_ui_widget_fit`). Every fixture renders in Polish by its `_pl` name (`render_dashboard home_pl`, `render_screen menu_root_pl`), without goldens of its own.
 - **Web UI.** English only in v1.
 
 ## 6. Datastore
@@ -1642,7 +1645,9 @@ Owner question, 2026-10-01, after the flight radar; MeteoPlaneRadar shows one to
 | `esp_audio_codec` is distributed as prebuilt binaries, which may not suit an open-source repo | Check at M8; pick another decoder if needed |
 | Open-Meteo's free tier is for non-commercial use; it covers the forecast, air quality and geocoding APIs alike | Low request rate (two requests per sync); the provider can be swapped |
 | The RTC trim's measurement rides on the RTC's own correction swing, up to ±0.14 s within two hours at today's offset | It waits for at least 20 h between sets (±1.6 ppm against a step of 4.34 ppm); a trim one step off still leaves under 0.4 s a day |
-| The Czech name-day calendar needs a source whose licence allows redistribution in this repository | Checked 2026-09-29: the best list (`namedays-cs`, MIT) traces its data to Czech Wikipedia (CC BY-SA); others were incomplete, broken or unlicensed. Deferred (D16): `cs` ships the holidays only until a clean source turns up |
+| The Czech name-day calendar needs a source whose licence allows redistribution in this repository | Checked 2026-09-29: the best list (`namedays-cs`, MIT) traces its data to Czech Wikipedia (CC BY-SA); others were incomplete, broken or unlicensed. Deferred (D16): `cs` ships the holidays only until a clean source turns up. Polish name days wait on the same check (D51) |
+| The Energy layout's row of four totals (with a battery) draws each label without a limit: a label wider than about 74 px runs into the next total, or past the panel's edge in the last one (Czech "Vlastní spotřeba", Polish "Autokonsumpcja", found at D51's renders) | Polish "Produkcja" keeps clear of its neighbour; the last label's cut is cosmetic. A fix (a limit, or a smaller face) changes no golden |
+| The Polish pack's words were checked by its contributor; those added or shortened before the merge (D51) wait for a Polish speaker's look | Listed in the merge's commits |
 | The critical-battery path has not met a really low battery: its thresholds are host-tested and its screen is a golden, but its KEY-only sleep has not run on the board | Watch the first time the board runs flat on battery (M5 power work) |
 | No RTC backup cell (D9): the time is lost at every PWR-off | Sync at boot when Wi-Fi is configured, otherwise a "Set time" prompt; the owner may fit an ML1220 (§7) |
 | The board's spot gets the home network at −87 to −88 dBm (M5): syncs of up to 27 s, and a step that times out now and then | The 45 s and the retries bound it; moving the board or the router helps. On 2026-10-02 the home network changed to another router, at −56 dBm from the board: a sync takes 1.6 s |
@@ -1763,3 +1768,4 @@ Owner question, 2026-10-01, after the flight radar; MeteoPlaneRadar shows one to
 | r66 | 2026-12-03 | D49: each step of the sync on its own (§9.3, §10.3, §15) |
 | r67 | 2026-12-04 | D48's labels without the device's name (§12.12); D49's review minors (§20); `stable-d49` is the stable firmware (§12.10) |
 | r68 | 2026-12-04 | D50 designed: the charts' history kept in flash (§5.3, §5.7, §9.1, §14.3), on the card at M10 (§14.5, §19), `history status|save` (§15) |
+| r69 | 2026-12-04 | D51: the Polish pack (§1.2, §5.7, §5.8, §20) |

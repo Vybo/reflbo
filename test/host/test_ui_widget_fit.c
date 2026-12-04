@@ -205,13 +205,14 @@ static void test_a_number_keeps_its_size_as_its_digits_change(void)
  * 28 September in Czech, a public holiday, 11 a polar night (89.9° N), 12 a polar day (89.9° S) in Czech,
  * 13 Wednesday 30 September on a 12-hour clock, 14 the largest values (-23.5 °C at 100 %, 123 days of battery, an
  * air quality index of 250, a UV index of 13, PM at 255 µg/m³, pollen at 6 500 grains/m³; from M6d 200 kW from the
- * roof and 1599 kWh today). Each set also has the solar view (solar_fixtures.h). */
-#define VARIANTS 15
+ * roof and 1599 kWh today); from D51 15 fresh in Polish (its longer words). Each set also has the solar view
+ * (solar_fixtures.h). */
+#define VARIANTS 16
 
 static ui_context_t split_context(int variant)
 {
     ui_context_t ctx = fixture_context();
-    ctx.lang = lang_get(variant == 1 || variant == 2 || variant == 6 ? "cs" : "en");
+    ctx.lang = lang_get(variant == 1 || variant == 2 || variant == 6 ? "cs" : variant == 15 ? "pl" : "en");
     ctx.clock_24h = variant != 4;
     ctx.fahrenheit = variant == 5;
     ctx.seconds = variant == 7;
@@ -777,9 +778,9 @@ static void test_the_age_mark_never_lands_on_the_value(void)
     s_cell_count = 0;
     reach(400, 279, 0);
     int drawn = 0;
-    for (int lang = 0; lang < 2; lang++) {
+    for (int lang = 0; lang < LANG_PACK_COUNT; lang++) {
         ui_context_t ctx = split_context(2); /* readings three hours old, a forecast two days old */
-        ctx.lang = lang_get(lang ? "cs" : "en");
+        ctx.lang = lang_pack(lang);
         for (int i = 0; i < s_cell_count; i++) {
             int w = s_cells[i].w, h = s_cells[i].h;
             gfx_rect_t r = { (int16_t)(400 - w), (int16_t)(300 - h), (int16_t)w, (int16_t)h };
@@ -811,7 +812,7 @@ static void test_the_age_mark_never_lands_on_the_value(void)
                 }
                 drawn++;
                 char msg[80];
-                snprintf(msg, sizeof(msg), "%s at %d×%d, %s", info->id, w, h, lang ? "cs" : "en");
+                snprintf(msg, sizeof(msg), "%s at %d×%d, %s", info->id, w, h, ctx.lang->code);
                 int ix0 = 16, iy0 = 16, ix1 = -1, iy1 = -1; /* the icon's ink, then the age's */
                 for (int y = 0; y < 16; y++) {
                     for (int x = 0; x < 16; x++) {
@@ -839,15 +840,15 @@ static void test_the_age_mark_never_lands_on_the_value(void)
 }
 
 /* A narrow XS cell stacks the Moon's disc over its short name, or its illumination where the name doesn't fit:
- * never a cut word, in any phase, in English or Czech (M6c review: "Gib…" at 49×92). */
+ * never a cut word, in any phase, in every pack (M6c review: "Gib…" at 49×92). */
 static void test_xs_moon_gives_its_illumination_before_a_cut(void)
 {
     static const int16_t k_w[] = { 40, 41, 44, 49, 50, 55, 60, 64, 66, 70, 75, 80, 89 };
     static const int16_t k_h[] = { 44, 45, 50, 59, 60, 69, 92, 139 };
-    for (int lang = 0; lang < 2; lang++) {
+    for (int lang = 0; lang < LANG_PACK_COUNT; lang++) {
         for (int d = 0; d < 30; d += 2) { /* a lunar month */
             ui_context_t ctx = fixture_context();
-            ctx.lang = lang_get(lang ? "cs" : "en");
+            ctx.lang = lang_pack(lang);
             ctx.now = FIX_NOW + d * 86400;
             for (size_t i = 0; i < sizeof(k_w) / sizeof(k_w[0]); i++) {
                 for (size_t j = 0; j < sizeof(k_h) / sizeof(k_h[0]); j++) {
@@ -856,7 +857,7 @@ static void test_xs_moon_gives_its_illumination_before_a_cut(void)
                     gfx_clear(&s_fb, GFX_WHITE);
                     ui_draw_cell(&s_fb, r, &ctx, UI_FIELD_MOON_PHASE, UI_STALE_STALE);
                     char msg[64];
-                    snprintf(msg, sizeof(msg), "moon.phase at %d×%d, day %d, %s", r.w, r.h, d, lang ? "cs" : "en");
+                    snprintf(msg, sizeof(msg), "moon.phase at %d×%d, day %d, %s", r.w, r.h, d, ctx.lang->code);
                     TEST_ASSERT_FALSE_MESSAGE(has_ellipsis(r), msg);
                 }
             }

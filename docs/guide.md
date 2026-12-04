@@ -438,7 +438,7 @@ The device sleeps between wake-ups: light sleep by default, with about 60 ms awa
 
 ## Languages
 
-The device speaks English and Czech: the menu, the fields, weekdays, months and number formats. Czech also brings the public holidays. Name days wait for a source whose licence allows redistribution. The web page is in English.
+The device speaks English, Czech and Polish: the menu, the fields, weekdays, months and number formats. Pick one in the menu (System ▸ Language) or on the Device page. Czech and Polish also bring their countries' public holidays. Name days wait for a source whose licence allows redistribution. The web page is in English. The Polish pack came from a contributor, reaper7.
 
 <p><img src="images/panel/home-cs.png" width="400" alt="Classic in Czech: Pátek 25. září, 23,4 °C, 45 %, Úplněk, 87 %"></p>
 

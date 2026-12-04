@@ -283,6 +283,8 @@ void ui_mqtt_value(const ui_context_t *ctx, int i, ui_value_t *out)
         return;
     }
     lang_format_decimal(ctx->lang, e->number, e->decimals, out->text, sizeof(out->text));
+    static const float k_scale[] = { 1.0f, 10.0f, 100.0f, 1000.0f };
+    ui_set_num(out, (float)e->number / k_scale[e->decimals <= 3 ? e->decimals : 3]); /* a visual's, a chart's (D44) */
     if (e->decimals > 0) { /* the whole number, for a slot too narrow for the decimals (spec §5.3) */
         int64_t scale = e->decimals == 1 ? 10 : e->decimals == 2 ? 100 : 1000; /* 64 bits: no overflow */
         int64_t whole = ((int64_t)e->number + (e->number >= 0 ? scale / 2 : -scale / 2)) / scale;

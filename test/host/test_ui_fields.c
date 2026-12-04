@@ -782,7 +782,13 @@ static void test_mqtt_fields_have_names_and_numbers_take_visuals(void)
     TEST_ASSERT_TRUE(ui_field_numeric(FIX_MQTT(2))); /* any MQTT field may be a number: its value decides */
     ui_value_t v = resolve(FIX_MQTT(0));
     TEST_ASSERT_TRUE(ui_value_numeric(&v));
+    TEST_ASSERT_TRUE(v.has_num); /* a chart's point and a gauge's needle (found at D50's board check) */
+    TEST_ASSERT_EQUAL_FLOAT(21.5f, v.num);
+    v = resolve(FIX_MQTT(3)); /* power, 1.24 */
+    TEST_ASSERT_TRUE(v.has_num);
+    TEST_ASSERT_EQUAL_FLOAT(1.24f, v.num);
     v = resolve(FIX_MQTT(2)); /* door: a text */
+    TEST_ASSERT_FALSE(v.has_num);
     TEST_ASSERT_FALSE(ui_value_numeric(&v));
     v = resolve(UI_FIELD_ENV_TEMP);
     TEST_ASSERT_TRUE(ui_value_numeric(&v));

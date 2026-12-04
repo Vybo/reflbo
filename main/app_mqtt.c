@@ -865,6 +865,7 @@ bool app_mqtt_set_value(const char *key, const char *text, char *err, size_t siz
         return false;
     }
     ha_store_set(&s_store, i, &v, time(NULL));
+    app_pc_feed_mqtt(); /* a chart's point, as a payload brings one (D44) */
     return true;
 }
 

@@ -28,7 +28,12 @@ typedef struct {
     uint32_t t_ms[UI_HIST_VALUES];
     float mmin[UI_HIST_MINUTES], mmean[UI_HIST_MINUTES], mmax[UI_HIST_MINUTES]; /* NaN mean: no value that minute */
     uint8_t mbreak[UI_HIST_MINUTES];
+    bool unsaved; /* D50: a value or a break came since the last save; the app clears it after one */
+    uint8_t file; /* D50: UI_HIST_FILE_PENDING when taken, until its file was restored or found absent */
 } ui_series_t;
+
+#define UI_HIST_FILE_PENDING 0
+#define UI_HIST_FILE_DONE 1
 
 typedef struct ui_history {
     ui_series_t *series[UI_HIST_SERIES]; /* NULL: lazy memory not taken (spec §5.3) */

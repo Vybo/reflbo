@@ -140,6 +140,7 @@ static void store(ui_series_t *s, uint32_t now_ms, float v)
 
 void ui_series_break(ui_series_t *s, uint32_t now_ms)
 {
+    s->unsaved = true;
     advance(s, now_ms);
     s->cur_break = true;
     store(s, now_ms, NAN);
@@ -151,6 +152,7 @@ void ui_series_push(ui_series_t *s, uint32_t now_ms, float v)
         ui_series_break(s, now_ms);
         return;
     }
+    s->unsaved = true;
     advance(s, now_ms);
     if (s->cur_n == 0 || v < s->cur_min) {
         s->cur_min = v;

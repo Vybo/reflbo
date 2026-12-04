@@ -25,39 +25,42 @@ static void format_date(const lang_t *lang, const struct tm *tm, lang_date_style
     }
 }
 
-/* Public holidays in Poland (Ustawa z dnia 18 stycznia 1951 r. o dniach wolnych od pracy). */
+/* Public holidays, the days off of the act of 18 January 1951 (ustawa o dniach wolnych od pracy) as amended:
+ * Trzech Króli from 2011, Wigilia from 2025 (Dz.U. 2025 poz. 296). Easter is computed. */
 static const char *holiday(int year, int month, int day)
 {
     static const struct {
         unsigned char month, day;
+        unsigned short from; /* the first year it is a day off */
         const char *name;
     } k_fixed[] = {
-        { 1, 1, "Nowy Rok" },
-        { 1, 6, "Trzech Króli" },
-        { 5, 1, "Święto Pracy" },
-        { 5, 3, "Święto Konstytucji 3 Maja" },
-        { 8, 15, "Wniebowzięcie NMP" },
-        { 11, 1, "Wszystkich Świętych" },
-        { 11, 11, "Święto Niepodległości" },
-        { 12, 25, "Boże Narodzenie" },
-        { 12, 26, "Drugi Dzień Świąt" },
+        { 1, 1, 0, "Nowy Rok" },
+        { 1, 6, 2011, "Trzech Króli" },
+        { 5, 1, 0, "Święto Pracy" },
+        { 5, 3, 0, "Święto Konstytucji 3 Maja" },
+        { 8, 15, 0, "Wniebowzięcie NMP" },
+        { 11, 1, 0, "Wszystkich Świętych" },
+        { 11, 11, 0, "Święto Niepodległości" },
+        { 12, 24, 2025, "Wigilia" },
+        { 12, 25, 0, "Boże Narodzenie" },
+        { 12, 26, 0, "Drugi Dzień Świąt" },
     };
     for (size_t i = 0; i < sizeof(k_fixed) / sizeof(k_fixed[0]); i++) {
-        if (k_fixed[i].month == month && k_fixed[i].day == day) {
+        if (k_fixed[i].month == month && k_fixed[i].day == day && year >= k_fixed[i].from) {
             return k_fixed[i].name;
         }
     }
-    
     int em, ed;
     util_easter(year, &em, &ed);
-    int64_t easter = util_days_from_civil(year, em, ed);
-    int64_t today = util_days_from_civil(year, month, day);
-    
+    int64_t easter = util_days_from_civil(year, em, ed), today = util_days_from_civil(year, month, day);
     if (today == easter) {
         return "Wielkanoc";
     }
     if (today == easter + 1) {
         return "Poniedziałek Wielkanocny";
+    }
+    if (today == easter + 49) {
+        return "Zielone Świątki";
     }
     if (today == easter + 60) {
         return "Boże Ciało";

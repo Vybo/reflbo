@@ -15,7 +15,7 @@ static const char *const k_fix_presets[] = { "Home", "Indoor", "Weather", "Focus
 static const char *const k_fix_intervals[] = { "10 s", "15 s", "30 s", "1 min", "2 min",
                                                "5 min", "10 min", "15 min", "30 min", "1 h" };
 static const char *const k_fix_units[] = { "°C", "°F" };
-static const char *const k_fix_languages[] = { "English", "Čeština" };
+static const char *s_fix_languages[LANG_PACK_COUNT];
 static const char *s_fix_zones[16];
 static char s_fix_rate_text[6][12];
 static const char *s_fix_rates[6];
@@ -60,9 +60,14 @@ static inline void fixture_menu_model(ui_menu_model_t *m, const lang_t *lang)
     m->value[UI_MI_TEMP_OFFSET] = -15;
     m->choices[UI_MI_UNITS] = k_fix_units;
     m->choice_count[UI_MI_UNITS] = 2;
-    m->choices[UI_MI_LANGUAGE] = k_fix_languages;
-    m->choice_count[UI_MI_LANGUAGE] = 2;
-    m->value[UI_MI_LANGUAGE] = strcmp(lang->code, "cs") == 0;
+    for (int i = 0; i < LANG_PACK_COUNT; i++) { /* as app_menu.c builds them */
+        s_fix_languages[i] = lang_pack(i)->name;
+        if (lang_pack(i) == lang) {
+            m->value[UI_MI_LANGUAGE] = i;
+        }
+    }
+    m->choices[UI_MI_LANGUAGE] = s_fix_languages;
+    m->choice_count[UI_MI_LANGUAGE] = LANG_PACK_COUNT;
     m->info[UI_MI_INFO_BATTERY] = "82 % · 4.04 V";
     m->info[UI_MI_INFO_FIRMWARE] = "0.3.0 (0b21fcd)";
     m->info[UI_MI_INFO_DEVICE] = "reflbo-bb94";
@@ -130,12 +135,21 @@ static inline bool fixture_config(const char *name, ui_config_view_t *v)
     return true;
 }
 
-/* Draws screen fixture `name` into fb; false for an unknown name. */
-static inline bool fixture_screen(const char *name, gfx_fb_t *fb)
+static const char *const k_screen_fixtures[] = { "menu_root_en", "menu_root_cs", "menu_presets_cs",
+                                                 "menu_edit_zone_en", "menu_edit_offset_cs", "menu_info_en",
+                                                 "menu_system_cs", "menu_datetime_cs", "menu_confirm_cs",
+                                                 "toast_preset_cs", "critical_en", "critical_cs", "menu_wifi_en",
+                                                 "menu_confirm_password_cs", "config_ap_en", "config_ap_url_cs",
+                                                 "config_starting_en", "config_joining_en", "config_station_en",
+                                                 "config_station_ap_cs", "config_station_back_en", "config_station_back_cs",
+                                                 "first_run_en", "first_run_invalid_cs", "message_short_en",
+                                                 "message_long_en", "message_long_cs", "message_inverted_en" };
+
+/* Draws screen fixture `name` into fb in `lang`; false for an unknown name. */
+static inline bool fixture_screen_in(const char *name, gfx_fb_t *fb, const lang_t *lang)
 {
     static ui_menu_model_t model;
     static ui_menu_t menu;
-    const lang_t *lang = lang_get(strstr(name, "_cs") != NULL ? "cs" : "en");
     fixture_menu_model(&model, lang);
     if (strncmp(name, "menu_root", 9) == 0) {
         fixture_menu_open(&menu, &model, UI_MI_ROOT, UI_MI_PRESETS);
@@ -180,7 +194,8 @@ static inline bool fixture_screen(const char *name, gfx_fb_t *fb)
     } else if (strcmp(name, "toast_preset_cs") == 0) {
         ui_context_t ctx;
         ui_preset_t preset;
-        fixture_dashboard("home_cs", &ctx, &preset);
+        fixture_dashboard("home", &ctx, &preset);
+        ctx.lang = lang;
         ui_draw_dashboard(fb, &ctx, &preset, NULL);
         char text[64];
         snprintf(text, sizeof(text), "%s: %s", lang_str(lang, LS_T_PRESET), "Indoor");
@@ -190,7 +205,7 @@ static inline bool fixture_screen(const char *name, gfx_fb_t *fb)
         ui_context_t ctx;
         ui_preset_t preset;
         bool inverted = strstr(name, "inverted") != NULL;
-        fixture_dashboard(inverted ? "home_inverted" : lang == lang_get("cs") ? "home_cs" : "home", &ctx, &preset);
+        fixture_dashboard(inverted ? "home_inverted" : "home", &ctx, &preset);
         fixture_mqtt(&ctx);
         ctx.lang = lang;
         ha_store_set_message(&s_fix_mqtt, strstr(name, "short") ? "Door open" :
@@ -210,12 +225,19 @@ static inline bool fixture_screen(const char *name, gfx_fb_t *fb)
     return true;
 }
 
-static const char *const k_screen_fixtures[] = { "menu_root_en", "menu_root_cs", "menu_presets_cs",
-                                                 "menu_edit_zone_en", "menu_edit_offset_cs", "menu_info_en",
-                                                 "menu_system_cs", "menu_datetime_cs", "menu_confirm_cs",
-                                                 "toast_preset_cs", "critical_en", "critical_cs", "menu_wifi_en",
-                                                 "menu_confirm_password_cs", "config_ap_en", "config_ap_url_cs",
-                                                 "config_starting_en", "config_joining_en", "config_station_en",
-                                                 "config_station_ap_cs", "config_station_back_en", "config_station_back_cs",
-                                                 "first_run_en", "first_run_invalid_cs", "message_short_en",
-                                                 "message_long_en", "message_long_cs", "message_inverted_en" };
+/* Draws screen fixture `name` into fb; false for an unknown name. A listed fixture's name with "_pl" in place of its
+ * "_en" or "_cs" draws it in Polish (D51): "menu_root_pl", "menu_system_pl". */
+static inline bool fixture_screen(const char *name, gfx_fb_t *fb)
+{
+    size_t n = strlen(name);
+    if (n > 3 && strcmp(name + n - 3, "_pl") == 0) {
+        for (size_t i = 0; i < sizeof(k_screen_fixtures) / sizeof(k_screen_fixtures[0]); i++) {
+            const char *f = k_screen_fixtures[i];
+            if (strlen(f) == n && strncmp(f, name, n - 3) == 0) {
+                return fixture_screen_in(f, fb, lang_get("pl"));
+            }
+        }
+        return false;
+    }
+    return fixture_screen_in(name, fb, lang_get(strstr(name, "_cs") != NULL ? "cs" : "en"));
+}

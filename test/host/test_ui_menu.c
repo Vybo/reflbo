@@ -366,9 +366,55 @@ static void test_the_sync_steps_switch_on_and_off(void)
     TEST_ASSERT_EQUAL_INT(UI_MI_SYNC_STEPS, ui_menu_current(&s_m, &s_model)); /* back where it was */
 }
 
+/* Every pack's menu and toasts fit the panel uncut (ui_menu_draw.c, ui_draw_toast()): the button hints in the
+ * footer, each label alone in its row, a section's name in the title bar, and the toasts the menu and the buttons
+ * raise, with their times and modes (D51: the Polish pack's first browsing hint lost its BOOT half). */
+static void test_every_pack_fits_the_menu_and_its_toasts(void)
+{
+    static const lang_str_t k_hints[] = { LS_HINT_BROWSE, LS_HINT_EDIT, LS_HINT_DATETIME, LS_HINT_CONFIRM };
+    static const lang_str_t k_toasts[] = { LS_T_CYCLE_ON,      LS_T_CYCLE_OFF,          LS_T_DEFAULTS,
+                                           LS_T_REBOOTING,     LS_T_RESETTING,          LS_T_NETWORKS_FORGOTTEN,
+                                           LS_T_PASSWORD_CLEARED, LS_T_WIFI_OFF,        LS_T_UPDATED,
+                                           LS_T_SYNC_STARTED,  LS_T_SYNC_DONE,          LS_T_SYNC_FAILED,
+                                           LS_T_NO_NETWORK,    LS_T_ALWAYS_ON };
+    const int hint_w = 400 - 12, row_w = 400 - 12 - 36, title_w = 400 - 24, toast_w = 400 - 60;
+    for (int p = 0; p < LANG_PACK_COUNT; p++) {
+        const lang_t *lang = lang_pack(p);
+        char msg[64], text[96];
+        for (size_t i = 0; i < sizeof(k_hints) / sizeof(k_hints[0]); i++) {
+            snprintf(msg, sizeof(msg), "%s: hint %d", lang->code, (int)k_hints[i]);
+            TEST_ASSERT_TRUE_MESSAGE(gfx_text_width(&gfx_font_sans_12, lang_str(lang, k_hints[i])) <= hint_w, msg);
+        }
+        for (int item = UI_MI_ROOT; item < UI_MI_COUNT; item++) {
+            const char *label = ui_menu_label((ui_menu_item_t)item, lang);
+            snprintf(msg, sizeof(msg), "%s: item %d, %s", lang->code, item, label);
+            TEST_ASSERT_TRUE_MESSAGE(gfx_text_width(&gfx_font_sans_20, label) <= row_w, msg);
+            TEST_ASSERT_TRUE_MESSAGE(gfx_text_width(&gfx_font_sans_bold_20, label) <= title_w, msg);
+        }
+        for (size_t i = 0; i < sizeof(k_toasts) / sizeof(k_toasts[0]); i++) {
+            snprintf(msg, sizeof(msg), "%s: toast %d", lang->code, (int)k_toasts[i]);
+            TEST_ASSERT_TRUE_MESSAGE(gfx_text_width(&gfx_font_sans_bold_20, lang_str(lang, k_toasts[i])) <= toast_w,
+                                     msg);
+        }
+        for (int mode = 0; mode < 4; mode++) { /* app_sync.c: BOOT double back to a mode */
+            snprintf(text, sizeof(text), "%s: %s", lang_str(lang, LS_T_SYNC_MODE),
+                     lang_str(lang, (lang_str_t)(LS_SYNC_TIMES + mode)));
+            snprintf(msg, sizeof(msg), "%s: %s", lang->code, text);
+            TEST_ASSERT_TRUE_MESSAGE(gfx_text_width(&gfx_font_sans_bold_20, text) <= toast_w, msg);
+        }
+        static const lang_str_t k_until[] = { LS_T_NIGHT_UNTIL, LS_T_ALWAYS_FROM };
+        for (int i = 0; i < 2; i++) {
+            snprintf(text, sizeof(text), "%s 23:59", lang_str(lang, k_until[i]));
+            snprintf(msg, sizeof(msg), "%s: %s", lang->code, text);
+            TEST_ASSERT_TRUE_MESSAGE(gfx_text_width(&gfx_font_sans_bold_20, text) <= toast_w, msg);
+        }
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_every_pack_fits_the_menu_and_its_toasts);
     RUN_TEST(test_the_sync_section_offers_its_mode_and_quiet_hours);
     RUN_TEST(test_the_sync_steps_switch_on_and_off);
     RUN_TEST(test_the_pc_section_switches_pc_stats_and_shows_the_session);
